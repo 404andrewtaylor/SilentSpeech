@@ -40,7 +40,8 @@ git log -1 --format='%H %an %ae %s'
 Pass criteria:
 
 - Majority of 3-word cards (v02–v34) greedy-decode text recognizably related to the prompt
-- Some passage sentences related, not a universal TH/blank
+- Live window matches training (75 frames); 75-frame clips and sliding windows still decode
+- Some passage sentences related, not a universal TH/blank — **if a freeze-encoder/resume attempt fails, keep the 33/33 card checkpoint as live default and document the limit (do not claim SOTA)**
 - `/health` 200 with `user_checkpoint: true` and `audio: false`
 - pytest passes
 - origin/main has the latest code SHA; no `data/user` media or `*.pt` committed

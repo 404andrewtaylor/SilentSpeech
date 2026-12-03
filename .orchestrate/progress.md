@@ -4,24 +4,29 @@
 - Orchestrator: grok 4.6 high (parent)
 - Executor: cursor-grok-4.6-high
 - Verifier: executor (not named)
-- Task: Make greedy/beam CTC decode of held-in training samples produce recognizable text (not blank/TH)
+- Task: Match live window to 75-frame training; one freeze-encoder passage attempt; keep 33/33 cards as live default
 - Acceptance commands:
-  - `python -m silentspeech.train --eval-only`
+  - `python -m silentspeech.train --eval-only --eval-windows`
   - `pytest -q`
   - `curl -sS http://127.0.0.1:8765/health`
   - `git ls-files data/user models`
 - Last evidence:
-  - command: decode previous 97M checkpoint
-  - output: 98.2% blank; cards empty; passages TH; shuffled frames still TH
-  - command: `python -m silentspeech.train --eval-only` (new gap_lstm ckpt)
+  - live window **before** `window_frames=50` `stride_frames=10` (stride unused); **after** `75` / `15` with time-interpolate if buffer < 75
+  - command: `python -m silentspeech.train --eval-only --eval-windows`
   - exit code: 0
-  - output (tail): cards related 33/33 (100%) cer=0.01; 32/33 exact (WHY WOULD WE → WHY WOULD GAWE)
+  - cards full 33/33 exact; live75 33/33; sliding 75-frame window 33/33 related
+  - old 50→75 interpolate: **2/33** related (the previous live mismatch)
+  - 5 passages still unrelated, e.g. moon/pool → `S TH T T O O ROE`; walking/water → `S TI E E E VAS`
+  - freeze-encoder resume from `checkpoint.cards.pt`, LSTM+CTC only, card_weight=6, lr=1e-4, 5 mixed epochs to `checkpoint.passage.pt` (not promoted)
+  - after freeze: cards still 33/33 related but cer 0.00→0.02; passages **0/210**
+  - earlier 5e-4 freeze crashed ~epoch 4 at card_related=32; not written to live
+  - command: `pytest -q` → 64 passed
   - command: `curl -sS http://127.0.0.1:8765/health`
-  - output: {"status":"ok","audio":false,"onnx_model":true,"user_checkpoint":true,"face_landmarker":true,"face_landmarker_error":null}
-  - command: StreamingDecoder load
-  - output: user_loaded True n_params 3036989
-  - command: `git ls-files data/user models`
-  - output: README/.gitkeep only
+  - output: `{"status":"ok","audio":false,"onnx_model":true,"user_checkpoint":true,"face_landmarker":true,"face_landmarker_error":null,"window_frames":75,"stride_frames":15}`
+  - launchctl `silentspeech.local` running pid 71970 on 8765
+  - StreamingDecoder user_loaded True n_params 3036989 window 75
+  - command: `git ls-files data/user models` → README/.gitkeep only
+  - SHA: `c59052fa15e59494a569b63d67adcfda49d717bd` plus this progress commit
 - Open items:
-  - Passages (210 unique long sentences, one take each) still do not decode as the prompt after a short mixed fine-tune; cards were the CTC curriculum that actually fits
+  - 210 passage sentences (one take each) do not decode as the prompt. Not SOTA. Live default remains the 33/33 viseme-card checkpoint (`models/user/checkpoint.pt`). Try Live on short 3-word phrases, not full sentences.
 - Next command: none
