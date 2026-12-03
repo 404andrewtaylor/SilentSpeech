@@ -1,0 +1,32 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="SILENTSPEECH_", env_file=".env", extra="ignore")
+
+    host: str = "127.0.0.1"
+    port: int = 8765
+    onnx_model: Path = Path("models/pretrained/lipread_ctc.int8.onnx")
+    tokens_json: Path = Path("models/pretrained/tokens.json")
+    user_checkpoint: Path = Path("models/user/checkpoint.pt")
+    data_dir: Path = Path("data/user")
+    calibration_path: Path = Path("data/calibration/profile.json")
+
+    mouth_size: int = 96
+    crop_size: int = 88
+    fps: float = 25.0
+    window_frames: int = 50
+    stride_frames: int = 10
+
+    # MediaPipe mouth landmark indices (outer lip ring subset)
+    mouth_indices: tuple[int, ...] = (
+        61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291, 375, 321, 405, 314, 17, 84, 181, 91, 146,
+    )
+
+
+def get_settings() -> Settings:
+    return Settings()

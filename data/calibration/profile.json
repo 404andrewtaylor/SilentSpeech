@@ -1,0 +1,19 @@
+{
+  "camera_id": "default",
+  "crop_padding": 0.35,
+  "landmark_stability_min": 0.6,
+  "lighting_min": 0.5,
+  "mouth_visible_min": 0.5,
+  "completed_viseme_prompts": [
+    "p1",
+    "p2",
+    "p3"
+  ],
+  "scores": {
+    "lighting": 0.9,
+    "stability": 0.8,
+    "mouth_visible": 0.8,
+    "viseme_prompts": 1.0
+  },
+  "passed": true
+}

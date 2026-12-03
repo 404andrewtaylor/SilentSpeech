@@ -1,0 +1,16 @@
+{
+  "prompts": [
+    {"id": "p1", "text": "pat buy", "visemes": ["P", "AE", "T", "B", "AY"]},
+    {"id": "p2", "text": "the quick brown", "visemes": ["DH", "AH", "K", "W", "IH", "K", "B", "R", "AW", "N"]},
+    {"id": "p3", "text": "she sells", "visemes": ["SH", "IY", "S", "EH", "L", "Z"]},
+    {"id": "p4", "text": "mouth moves", "visemes": ["M", "AW", "DH", "M", "UW", "V", "Z"]},
+    {"id": "p5", "text": "fox jumps", "visemes": ["F", "AA", "K", "S", "JH", "AH", "M", "P", "S"]}
+  ],
+  "recording_sentences": [
+    "The birch canoe slid on the smooth planks.",
+    "Glue the sheet to the dark blue background.",
+    "Pack the box with five dozen liquor jugs.",
+    "How vexingly quick daft zebras jump!",
+    "Jackdaws love my big sphinx of quartz."
+  ]
+}

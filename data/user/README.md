@@ -1,0 +1,1 @@
+User-recorded training samples are stored here (video + transcript + mouth crops). Contents are gitignored.

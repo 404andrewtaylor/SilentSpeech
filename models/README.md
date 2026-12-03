@@ -1,0 +1,1 @@
+Pretrained and fine-tuned weights live here. Run `make download-model` for optional Auto-AVSR ONNX weights.
