@@ -80,25 +80,50 @@ def _normalize_text(s: str) -> str:
     return " ".join(s.upper().split())
 
 
+def _levenshtein(a: str, b: str) -> int:
+    if a == b:
+        return 0
+    if not a:
+        return len(b)
+    if not b:
+        return len(a)
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(cur[j - 1] + 1, prev[j] + 1, prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1]
+
+
+def char_error_rate(gold: str, pred: str) -> float:
+    g = _normalize_text(gold).replace(" ", "")
+    p = _normalize_text(pred).replace(" ", "")
+    if not g:
+        return 0.0 if not p else 1.0
+    return _levenshtein(g, p) / len(g)
+
+
 def related_to_label(gold: str, pred: str) -> bool:
-    """Held-in decode is recognizably the prompt (not blank/TH prior)."""
+    """Held-in decode is recognizably the prompt (not blank / E / TH prior)."""
     g = _normalize_text(gold)
     p = _normalize_text(pred)
     if not g or not p:
         return False
     if g == p:
         return True
-    gw = [w for w in g.split() if len(w) >= 2]
-    if gw and all(w in p for w in gw):
-        return True
-    hits = sum(1 for w in gw if w in p)
-    if gw and hits >= max(1, (len(gw) + 1) // 2):
-        return True
+    gw = [w for w in g.split() if len(w) >= 3]
+    pw = set(w for w in p.split() if len(w) >= 3)
+    if gw:
+        hits = sum(1 for w in gw if w in pw)
+        need = 2 if len(gw) >= 2 else 1
+        if hits >= need:
+            return True
     gs = g.replace(" ", "")
     ps = p.replace(" ", "")
-    if gs and ps and (gs in ps or ps in gs):
-        return True
-    return False
+    if len(ps) < 3:
+        return False
+    return char_error_rate(g, p) <= 0.5
 
 
 def decode_sample(model: LipCTC, ds: UserLipDataset, idx: int, device: torch.device, beam_size: int = 0) -> str:
@@ -124,6 +149,7 @@ def eval_held_in(
     model.eval()
     card_rel = 0
     card_n = 0
+    card_cer = 0.0
     rows: list[str] = []
     for i in ds.card_indices:
         gold = ds.samples[i][1]
@@ -131,6 +157,7 @@ def eval_held_in(
         card_n += 1
         ok = related_to_label(gold, pred)
         card_rel += int(ok)
+        card_cer += char_error_rate(gold, pred)
         mark = "OK" if ok else "  "
         if print_all_cards:
             rows.append(f"  {mark} gold={gold!r:24} pred={pred!r}")
@@ -154,9 +181,10 @@ def eval_held_in(
             print(line, flush=True)
     card_frac = card_rel / max(1, card_n)
     pass_frac = pass_rel / max(1, pass_n)
+    mean_cer = card_cer / max(1, card_n)
     scope = "all" if score_all_passages else f"first {pass_n}"
     print(
-        f"  cards related {card_rel}/{card_n} ({card_frac:.0%})  "
+        f"  cards related {card_rel}/{card_n} ({card_frac:.0%}) cer={mean_cer:.2f}  "
         f"passages related {pass_rel}/{pass_n} ({pass_frac:.0%}, {scope})",
         flush=True,
     )
@@ -164,6 +192,7 @@ def eval_held_in(
     return {
         "card_n": float(card_n),
         "card_related": float(card_rel),
+        "card_cer": float(mean_cer),
         "passage_n": float(pass_n),
         "passage_related": float(pass_rel),
     }
@@ -173,7 +202,9 @@ def _make_loader(ds: UserLipDataset, batch_size: int, *, card_only: bool) -> Dat
     batch_size = min(batch_size, max(1, len(ds) if not card_only else max(1, ds.n_cards)))
     if card_only and ds.card_indices:
         subset = Subset(ds, ds.card_indices)
-        return DataLoader(subset, batch_size=min(batch_size, len(subset)), shuffle=True, collate_fn=collate_ctc)
+        n = max(len(subset) * 2, len(subset))
+        sampler = torch.utils.data.RandomSampler(subset, replacement=True, num_samples=n)
+        return DataLoader(subset, batch_size=min(batch_size, len(subset)), sampler=sampler, collate_fn=collate_ctc)
     if ds.n_cards and ds.n_passage:
         n_samples = max(len(ds), ds.n_cards * 8 + ds.n_passage)
         sampler = WeightedRandomSampler(ds.weights, num_samples=n_samples, replacement=True)
@@ -184,13 +215,19 @@ def _make_loader(ds: UserLipDataset, batch_size: int, *, card_only: bool) -> Dat
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Fine-tune SilentSpeech LipCTC (no audio)")
     parser.add_argument("--data", type=Path, default=None)
-    parser.add_argument("--epochs", type=int, default=40)
-    parser.add_argument("--lr", type=float, default=1e-3)
-    parser.add_argument("--batch-size", type=int, default=4)
+    parser.add_argument("--epochs", type=int, default=80)
+    parser.add_argument("--lr", type=float, default=3e-3)
+    parser.add_argument("--batch-size", type=int, default=2)
     parser.add_argument("--out", type=Path, default=None)
     parser.add_argument("--eval-only", action="store_true", help="Decode held-in training clips and exit")
     parser.add_argument("--beam-size", type=int, default=0, help="Prefix beam width; 0 = greedy")
     parser.add_argument("--no-resume", action="store_true", help="Ignore an existing checkpoint")
+    parser.add_argument(
+        "--card-epochs",
+        type=int,
+        default=-1,
+        help="Card-only curriculum epochs; -1 uses three-quarters of --epochs (min 40 when cards exist)",
+    )
     args = parser.parse_args(argv)
     settings = get_settings()
     data_dir = args.data or settings.data_dir
@@ -240,8 +277,11 @@ def main(argv: list[str] | None = None) -> int:
 
     card_epochs = 0
     if ds.n_cards:
-        card_epochs = max(1, args.epochs // 4) if args.epochs >= 4 else args.epochs
-    print(f"curriculum card-only epochs={card_epochs} then mixed", flush=True)
+        if args.card_epochs >= 0:
+            card_epochs = min(args.epochs, args.card_epochs)
+        else:
+            card_epochs = min(args.epochs, max(40, (args.epochs * 3) // 4))
+    print(f"curriculum card-only epochs={card_epochs} then mixed lr={args.lr}", flush=True)
     card_loader = _make_loader(ds, args.batch_size, card_only=True) if card_epochs else None
     mixed_loader = _make_loader(ds, args.batch_size, card_only=False)
     if ds.n_cards and ds.n_passage:
@@ -273,6 +313,9 @@ def main(argv: list[str] | None = None) -> int:
         card_only = ep < card_epochs
         loader = card_loader if card_only and card_loader is not None else mixed_loader
         phase = "cards" if card_only else "mixed"
+        lr_now = args.lr if card_only else args.lr / 3.0
+        for group in optimizer.param_groups:
+            group["lr"] = lr_now
         last_loss = train_epoch(model, loader, optimizer, device)
         print(f"epoch {ep + 1}/{args.epochs} phase={phase} loss={last_loss:.4f}", flush=True)
         milestone = ep == 0 or ep + 1 == args.epochs or (ep + 1) % 5 == 0

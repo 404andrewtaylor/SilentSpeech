@@ -46,6 +46,8 @@ def test_related_to_label():
     assert related_to_label("BUY MY PIE", "BUY MY PIE")
     assert not related_to_label("POP BOB MOM", "")
     assert not related_to_label("POP BOB MOM", "TH")
+    assert not related_to_label("POP BOB MOM", "E")
+    assert not related_to_label("THE MOON MOVED OVER THE POOL", "E")
     assert related_to_label("MAP A BABY", "MAP BABY")
 
 
