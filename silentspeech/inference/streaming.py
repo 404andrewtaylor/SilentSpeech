@@ -18,6 +18,7 @@ class StreamingDecoder:
         self.buffer: deque[np.ndarray] = deque(maxlen=500)
         self.onnx = OnnxVsrEngine(self.settings)
         self._torch_model: LipCTC | None = None
+        self._user_loaded = False
         self._device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
         self._load_user_model()
         self.last_text = ""
@@ -28,11 +29,13 @@ class StreamingDecoder:
         if p.is_file():
             try:
                 self._torch_model = LipCTC.load_checkpoint(p, self._device)
+                self._user_loaded = True
+                return
             except Exception:
-                self._torch_model = LipCTC().to(self._device)
-        else:
-            self._torch_model = LipCTC().to(self._device)
-            self._torch_model.eval()
+                pass
+        self._torch_model = LipCTC().to(self._device)
+        self._torch_model.eval()
+        self._user_loaded = False
 
     def push_frame(self, mouth_96: np.ndarray) -> None:
         if mouth_96.shape != (96, 96):
@@ -44,7 +47,8 @@ class StreamingDecoder:
         if len(self.buffer) < self.settings.window_frames:
             return "", 0.0, False
         frames = list(self.buffer)[-self.settings.window_frames :]
-        if self.onnx.available:
+        # Personal fine-tune beats the generic ONNX weights when a checkpoint loaded.
+        if self.onnx.available and not self._user_loaded:
             vid = self.onnx.encode_window(frames)
             text, conf = self.onnx.infer(vid)
             self.last_text = text
@@ -58,7 +62,7 @@ class StreamingDecoder:
         ids = greedy_ctc(log_probs)
         text = self._ids_to_text(ids)
         conf = float(np.exp(log_probs.max(axis=-1).mean()) * 0.25)
-        if not self.settings.user_checkpoint.is_file():
+        if not self._user_loaded:
             conf = min(conf, 0.15)
             if text and conf < 0.12:
                 text = ""  # suppress guessy output without training
