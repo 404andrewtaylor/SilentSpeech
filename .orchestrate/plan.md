@@ -9,7 +9,7 @@ Verifier: executor runs acceptance in this session
 Finish the product loop after the recording session:
 
 1. Keep on-screen prompt labels (tolerate a few missed/mis-mouthed words). Drop only unusable clips (exclude/bad, empty crops, tiny n_frames, face-lost majority, CTC length mismatch).
-2. Fine-tune LipCTC on `data/user` for 20 epochs on MPS. Checkpoint only at `models/user/checkpoint.pt` (gitignored). First 20-epoch run died after epoch 4 (loss 3.04→2.90) with no weights saved — likely the agent shell/pipeline was killed. Repair: save every epoch, MPS empty_cache, run via nohup so it survives the tool. If it dies a second time, drop `--batch-size` to 1.
+2. Fine-tune LipCTC on `data/user` for 20 epochs on MPS. Checkpoint only at `models/user/checkpoint.pt` (gitignored). First 20-epoch run died after epoch 4 (loss 3.04→2.90) with no weights saved — agent shell/pipeline killed. Repair: save every epoch, MPS empty_cache, run as `launchctl submit -l silentspeech.train`. Completed: epoch 20 loss=2.8519. Then `launchctl remove silentspeech.train` so it did not respawn. Restarted `silentspeech.local` to load the checkpoint.
 3. Live decode must load that checkpoint (already prefers `_user_loaded` over ONNX).
 4. Restart `launchctl` job `silentspeech.local` only after the checkpoint exists so 8765 serves the new weights.
 5. Push code/docs/orchestrate after each coherent fix. Never commit `data/user/**` media, `*.npy`, `*.pt`, `*.onnx`, `.env`, secrets.

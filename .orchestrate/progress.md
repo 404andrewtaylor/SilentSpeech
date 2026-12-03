@@ -1,6 +1,6 @@
 # Orchestrate progress
 
-- Status: executing
+- Status: done
 - Orchestrator: grok 4.6 high (parent)
 - Executor: cursor-grok-4.6-high
 - Verifier: executor (not named)
@@ -12,11 +12,19 @@
   - `curl -sS http://127.0.0.1:8765/health`
   - `pytest -q`
 - Last evidence:
-  - command: first train run
-  - exit code: killed (no TRAIN_EXIT)
-  - output (tail): trainable 243 (cards=33 passage=210) skipped={'exclude_or_bad': 1}; device mps; epoch 1/20 loss=3.0433; epoch 2/20 loss=2.9077; epoch 3/20 loss=2.8997; epoch 4/20 loss=2.9052; process gone; no models/user/checkpoint.pt
-- Open items:
-  - Rerun 20-epoch train via nohup with per-epoch save
-  - Restart launchctl silentspeech.local after checkpoint exists
-  - pytest + /health user_checkpoint true
-- Next command: `PYTHONUNBUFFERED=1 nohup .venv/bin/python3 -m silentspeech.train --data data/user --epochs 20 --out models/user/checkpoint.pt > /tmp/silentspeech-train.log 2>&1 &`
+  - command: `git ls-files data/user models`
+  - exit code: 0
+  - output: data/user/.gitkeep, data/user/README.md, models/.gitkeep, models/README.md
+  - command: `curl -sS http://127.0.0.1:8765/api/recordings`
+  - output: count 244, audio false, video_only true
+  - command: launchctl train 20 epochs (first agent-shell run died after epoch 4; rerun via launchctl silentspeech.train)
+  - output (tail): epoch 1/20 loss=3.0342 … epoch 20/20 loss=2.8519; Saved models/user/checkpoint.pt epochs=20
+  - checkpoint meta: epochs=20 train_loss=2.851855 n_trainable=243 n_cards=33 n_passage=210 (local only, gitignored)
+  - command: `pytest -q`
+  - exit code: 0
+  - output: 51 passed, 1 warning in 6.21s
+  - command: `curl -sS http://127.0.0.1:8765/health`
+  - output: {"status":"ok","audio":false,"onnx_model":true,"user_checkpoint":true,"face_landmarker":true,"face_landmarker_error":null}
+  - live: StreamingDecoder._user_loaded True (user checkpoint preferred over ONNX); sample decode emits '' or 'TH', not hardcoded sentences
+- Open items: none for the product loop. Accuracy on this 243-clip personal set is weak (CTC loss plateaued ~2.85).
+- Next command: none
