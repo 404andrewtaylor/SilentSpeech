@@ -198,13 +198,43 @@ def eval_held_in(
     }
 
 
+def card_set_size(epoch_idx: int, card_epochs: int, n_cards: int) -> int:
+    """Expanding viseme-card curriculum: 4 → 8 → 16 → all."""
+    if n_cards <= 4 or card_epochs <= 0:
+        return n_cards
+    frac = epoch_idx / max(1, card_epochs)
+    if frac < 0.25:
+        return min(4, n_cards)
+    if frac < 0.50:
+        return min(8, n_cards)
+    if frac < 0.75:
+        return min(16, n_cards)
+    return n_cards
+
+
+def _repeats_for_k(k: int) -> int:
+    if k <= 4:
+        return 16
+    if k <= 8:
+        return 8
+    if k <= 16:
+        return 4
+    return 2
+
+
+def _make_subset_loader(ds: UserLipDataset, indices: list[int], batch_size: int) -> DataLoader:
+    subset = Subset(ds, indices)
+    k = max(1, len(subset))
+    repeats = _repeats_for_k(k)
+    n = max(k * repeats, k)
+    sampler = torch.utils.data.RandomSampler(subset, replacement=True, num_samples=n)
+    return DataLoader(subset, batch_size=min(batch_size, k), sampler=sampler, collate_fn=collate_ctc)
+
+
 def _make_loader(ds: UserLipDataset, batch_size: int, *, card_only: bool) -> DataLoader:
     batch_size = min(batch_size, max(1, len(ds) if not card_only else max(1, ds.n_cards)))
     if card_only and ds.card_indices:
-        subset = Subset(ds, ds.card_indices)
-        n = max(len(subset) * 2, len(subset))
-        sampler = torch.utils.data.RandomSampler(subset, replacement=True, num_samples=n)
-        return DataLoader(subset, batch_size=min(batch_size, len(subset)), sampler=sampler, collate_fn=collate_ctc)
+        return _make_subset_loader(ds, ds.card_indices, batch_size)
     if ds.n_cards and ds.n_passage:
         n_samples = max(len(ds), ds.n_cards * 8 + ds.n_passage)
         sampler = WeightedRandomSampler(ds.weights, num_samples=n_samples, replacement=True)
@@ -281,8 +311,7 @@ def main(argv: list[str] | None = None) -> int:
             card_epochs = min(args.epochs, args.card_epochs)
         else:
             card_epochs = min(args.epochs, max(40, (args.epochs * 3) // 4))
-    print(f"curriculum card-only epochs={card_epochs} then mixed lr={args.lr}", flush=True)
-    card_loader = _make_loader(ds, args.batch_size, card_only=True) if card_epochs else None
+    print(f"curriculum card-only epochs={card_epochs} expanding 4-8-16-all then mixed lr={args.lr}", flush=True)
     mixed_loader = _make_loader(ds, args.batch_size, card_only=False)
     if ds.n_cards and ds.n_passage:
         print("sampler weighted (upsample 3-word cards vs passage)", flush=True)
@@ -309,10 +338,21 @@ def main(argv: list[str] | None = None) -> int:
 
     last_loss = 0.0
     last_metrics: dict[str, float] = {}
+    prev_k = 0
     for ep in range(args.epochs):
         card_only = ep < card_epochs
-        loader = card_loader if card_only and card_loader is not None else mixed_loader
-        phase = "cards" if card_only else "mixed"
+        if card_only and ds.card_indices:
+            k = card_set_size(ep, card_epochs, ds.n_cards)
+            active = ds.card_indices[:k]
+            loader = _make_subset_loader(ds, active, args.batch_size)
+            if k != prev_k:
+                golds = [ds.samples[i][1] for i in active]
+                print(f"active cards k={k}: {golds}", flush=True)
+                prev_k = k
+            phase = f"cards k={k}"
+        else:
+            loader = mixed_loader
+            phase = "mixed"
         lr_now = args.lr if card_only else args.lr / 3.0
         for group in optimizer.param_groups:
             group["lr"] = lr_now

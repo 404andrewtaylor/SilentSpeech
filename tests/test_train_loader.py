@@ -7,7 +7,7 @@ from silentspeech.data.dataset import UserLipDataset, collate_ctc
 from silentspeech.data.recording import save_recording_sample
 from silentspeech.inference.decoder import greedy_ctc
 from silentspeech.models.lip_ctc import LipCTC, ids_to_text
-from silentspeech.train import ctc_loss, main as train_main, related_to_label, train_epoch
+from silentspeech.train import card_set_size, ctc_loss, main as train_main, related_to_label, train_epoch
 
 
 def test_collate_and_forward(tmp_path: Path):
@@ -39,6 +39,14 @@ def test_train_cli_writes_checkpoint(tmp_path: Path):
 def test_lipctc_is_small_enough_to_train():
     n = sum(p.numel() for p in LipCTC().parameters())
     assert n < 5_000_000
+
+
+def test_card_set_size_expands():
+    assert card_set_size(0, 80, 33) == 4
+    assert card_set_size(20, 80, 33) == 8
+    assert card_set_size(40, 80, 33) == 16
+    assert card_set_size(60, 80, 33) == 33
+    assert card_set_size(0, 1, 2) == 2
 
 
 def test_related_to_label():
