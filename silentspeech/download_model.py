@@ -32,7 +32,7 @@ def download(dest_dir: Path | None = None) -> dict[str, Path]:
     dest = dest_dir or settings.onnx_model.parent
     dest.mkdir(parents=True, exist_ok=True)
     out: dict[str, Path] = {}
-    with httpx.Client(timeout=httpx.Timeout(60.0, connect=30.0), follow_redirects=True) as client:
+    with httpx.Client(timeout=httpx.Timeout(1800.0, connect=30.0), follow_redirects=True) as client:
         for name, expected in FILES.items():
             target = dest / name
             if target.is_file():

@@ -140,14 +140,20 @@ def create_app() -> FastAPI:
             frame = cv2.imdecode(arr, cv2.IMREAD_COLOR)
             if frame is None:
                 continue
-            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-            if gray.shape != (96, 96):
-                gray = cv2.resize(gray, (96, 96))
-            mouths.append(gray)
+            lf = landmarks.process_bgr(frame)
+            if lf.roi is None:
+                continue
+            crop = landmarks.mouth_crop(frame, lf.roi)
+            if crop.ndim != 2 or crop.shape != (settings.mouth_size, settings.mouth_size):
+                continue
+            mouths.append(crop)
         if len(mouths) < 5:
-            raise HTTPException(400, "need at least 5 mouth frames")
+            raise HTTPException(
+                400,
+                "need at least 5 mouth frames (face/mouth not detected in enough frames)",
+            )
         path = save_recording_sample(settings.data_dir, body.transcript, mouths, body.prompt_id)
-        return {"saved": str(path), "frames": len(mouths)}
+        return {"saved": str(path), "frames": len(mouths), "video_only": True, "audio": False}
 
     @app.websocket("/ws/live/{session_id}")
     async def live_ws(websocket: WebSocket, session_id: str) -> None:

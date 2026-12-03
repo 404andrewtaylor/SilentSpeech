@@ -6,20 +6,42 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.DS_Store
+dist/
+build/
+
+# Secrets / credentials — never commit
 .env
 .env.*
 !.env.example
+credentials.json
+**/credentials.json
+*.pem
+*.key
+*.p12
+.cursor/
+secrets/
+
+# Personal / biometric local data
 data/user/**
 !data/user/.gitkeep
 !data/user/README.md
+data/calibration/**
+!data/calibration/.gitkeep
+!data/calibration/README.md
+*.npy
+
+# Downloaded / trained weights (fetch via make download-model)
 models/**
 !models/.gitkeep
 !models/README.md
 *.onnx
 *.pt
 *.pth
+
+# Video / audio captures
 *.mp4
 *.webm
-.DS_Store
-dist/
-build/
+*.mov
+*.wav
+*.m4a

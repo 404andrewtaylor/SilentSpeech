@@ -52,3 +52,13 @@ def test_no_audio_in_frontend():
     js = (Path(__file__).resolve().parents[1] / "silentspeech" / "static" / "app.js").read_text()
     assert "audio: false" in js
     assert "audio: true" not in js
+
+
+def test_recording_rejects_blank_frames():
+    client = TestClient(create_app())
+    frames = [_blank_jpeg_b64() for _ in range(8)]
+    r = client.post(
+        "/api/recording",
+        json={"transcript": "hello", "frames_b64": frames, "prompt_id": "t"},
+    )
+    assert r.status_code == 400

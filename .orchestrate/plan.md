@@ -15,7 +15,7 @@ Build a complete local lip-reading app (`silentspeech` Python package): FastAPI 
 ## Acceptance commands
 
 ```bash
-cd /Users/andrewtaylor/Documents/SilentSpeech && (test -f pyproject.toml || test -f requirements.txt)
+(test -f pyproject.toml || test -f requirements.txt)
 python3 -m venv .venv && . .venv/bin/activate && pip install -e ".[dev]"
 pytest -q
 python -c "from silentspeech.api.app import create_app; from fastapi.testclient import TestClient; c=TestClient(create_app()); assert c.get('/health').status_code==200; assert c.get('/api/calibration').status_code in (200,404)"
