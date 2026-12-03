@@ -35,3 +35,36 @@ def test_user_dataset_skips_excluded(tmp_path: Path):
     assert len(ds) == 1
     _, _, n = ds[0]
     assert n == 2
+    assert ds.skipped[0][1] == "exclude_or_bad"
+
+
+def test_user_dataset_skips_unusable_clips(tmp_path: Path):
+    ok = [np.full((96, 96), 40, dtype=np.uint8) for _ in range(8)]
+    save_recording_sample(tmp_path, "OKAY", ok, "keep")
+
+    tiny = [np.full((96, 96), 40, dtype=np.uint8) for _ in range(2)]
+    save_recording_sample(tmp_path, "HI", tiny, "tiny")
+
+    black = [np.zeros((96, 96), dtype=np.uint8) for _ in range(8)]
+    save_recording_sample(tmp_path, "NO", black, "black")
+
+    save_recording_sample(
+        tmp_path,
+        "THIS LABEL IS FAR TOO LONG FOR EIGHT FRAMES OF MOUTH",
+        ok,
+        "mismatch",
+    )
+
+    lost = save_recording_sample(tmp_path, "FACE", ok, "lost")
+    meta_path = lost / "metadata.json"
+    meta = json.loads(meta_path.read_text())
+    meta["face_ok_frac"] = 0.2
+    meta_path.write_text(json.dumps(meta))
+
+    ds = UserLipDataset(tmp_path)
+    reasons = {r for _, r in ds.skipped}
+    assert len(ds) == 1
+    assert "tiny_n_frames" in reasons
+    assert "empty_crops" in reasons
+    assert "ctc_len_mismatch" in reasons
+    assert "face_lost_majority" in reasons

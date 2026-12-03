@@ -7,8 +7,55 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
+from silentspeech.data.recording import MIN_MOUTH_FRAMES
 from silentspeech.models.lip_ctc import char_to_index
 from silentspeech.vision.roi import center_crop_88, normalize_avsr
+
+
+def ctc_label_ids(text: str) -> list[int]:
+    return [char_to_index(c) for c in text if c.isalpha() or c == " "]
+
+
+def sample_skip_reason(meta: dict, crops_path: Path) -> str | None:
+    """Return a skip code for unusable clips. Prompt text is kept as the label."""
+    if meta.get("exclude") or meta.get("bad"):
+        return "exclude_or_bad"
+    transcript = (meta.get("transcript") or "").strip()
+    if not transcript:
+        return "empty_transcript"
+    if not crops_path.is_file():
+        return "missing_crops"
+    try:
+        arr = np.load(crops_path, mmap_mode="r")
+    except (OSError, ValueError):
+        return "empty_crops"
+    if arr.size == 0 or arr.ndim < 1 or int(arr.shape[0]) == 0:
+        return "empty_crops"
+    t = int(arr.shape[0])
+    if t < MIN_MOUTH_FRAMES:
+        return "tiny_n_frames"
+    face_frac = meta.get("face_ok_frac")
+    if face_frac is not None and float(face_frac) < 0.5:
+        return "face_lost_majority"
+    mouth_frac = meta.get("mouth_ok_frac")
+    if mouth_frac is not None and float(mouth_frac) < 0.5:
+        return "too_few_mouth_frames"
+    labels = ctc_label_ids(transcript.upper())
+    if not labels:
+        return "empty_transcript"
+    if t < len(labels):
+        return "ctc_len_mismatch"
+    if int(np.max(arr)) == 0:
+        return "empty_crops"
+    return None
+
+
+def _sample_weight(meta: dict, transcript: str) -> float:
+    """Downweight 3-word cards relative to longer passage sentences."""
+    n_words = max(1, len(transcript.split()))
+    if meta.get("passage_id") or meta.get("passage_session"):
+        return max(1.0, n_words / 3.0)
+    return 1.0
 
 
 class UserLipDataset(Dataset):
@@ -17,15 +64,26 @@ class UserLipDataset(Dataset):
     def __init__(self, root: Path) -> None:
         self.root = root
         self.samples: list[tuple[Path, str]] = []
+        self.weights: list[float] = []
+        self.skipped: list[tuple[str, str]] = []
+        self.n_cards = 0
+        self.n_passage = 0
         if root.is_dir():
             for meta in sorted(root.glob("*/metadata.json")):
                 data = json.loads(meta.read_text())
-                if data.get("exclude") or data.get("bad"):
+                crops = meta.parent / "mouth_crops.npy"
+                reason = sample_skip_reason(data, crops)
+                sid = str(data.get("id") or meta.parent.name)
+                if reason:
+                    self.skipped.append((sid, reason))
                     continue
                 transcript = data.get("transcript", "").strip()
-                crops = meta.parent / "mouth_crops.npy"
-                if crops.is_file() and transcript:
-                    self.samples.append((crops, transcript.upper()))
+                self.samples.append((crops, transcript.upper()))
+                self.weights.append(_sample_weight(data, transcript))
+                if data.get("passage_id") or data.get("passage_session"):
+                    self.n_passage += 1
+                else:
+                    self.n_cards += 1
 
     def __len__(self) -> int:
         return len(self.samples)
@@ -36,7 +94,7 @@ class UserLipDataset(Dataset):
         frames = [normalize_avsr(center_crop_88(f.astype(np.uint8))) for f in arr]
         vol = np.stack(frames, axis=0)
         x = torch.from_numpy(vol).float()
-        labels = [char_to_index(c) for c in text if c.isalpha() or c == " "]
+        labels = ctc_label_ids(text)
         y = torch.tensor(labels, dtype=torch.long)
         return x, y, len(labels)
 
