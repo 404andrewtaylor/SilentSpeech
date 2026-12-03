@@ -560,6 +560,14 @@ def main(argv: list[str] | None = None) -> int:
             score_all_passages=ep + 1 == args.epochs,
         )
         save(ep + 1, last_loss, last_metrics)
+        rel_now = float(last_metrics.get("card_related") or 0.0)
+        if args.protect_cards and args.freeze_encoder and rel_now < protect_min:
+            print(
+                f"protect-cards: stopping freeze-encoder run; "
+                f"card_related={rel_now} < {protect_min}",
+                flush=True,
+            )
+            break
     return 0
 
 
