@@ -15,7 +15,11 @@ from pydantic import BaseModel, Field
 from silentspeech.calibration.scoring import mouth_visibility_from_roi, score_calibration
 from silentspeech.calibration.store import CalibrationProfile, load_profile, save_profile
 from silentspeech.config import get_settings
-from silentspeech.data.recording import save_recording_sample
+from silentspeech.data.recording import (
+    capture_duration_sec,
+    list_recording_index,
+    save_recording_sample,
+)
 from silentspeech.inference.streaming import StreamingDecoder
 from silentspeech.vision.landmarks import FaceLandmarkRunner
 
@@ -77,7 +81,26 @@ def create_app() -> FastAPI:
     @app.get("/api/visemes")
     def visemes() -> dict[str, Any]:
         p = Path(__file__).resolve().parent.parent / "data" / "visemes.json"
-        return json.loads(p.read_text())
+        data = json.loads(p.read_text())
+        prompts = data.get("recording_prompts") or [
+            {"id": f"rec-{i}", "text": t, "category": "sentence"}
+            for i, t in enumerate(data.get("recording_sentences") or [])
+        ]
+        for item in prompts:
+            item["duration_sec"] = capture_duration_sec(str(item.get("text") or ""))
+        data["recording_prompts"] = prompts
+        data["recording_sentences"] = [str(x.get("text") or "") for x in prompts]
+        return data
+
+    @app.get("/api/recordings")
+    def recordings() -> dict[str, Any]:
+        items = list_recording_index(settings.data_dir)
+        return {
+            "items": items,
+            "count": len(items),
+            "audio": False,
+            "video_only": True,
+        }
 
     @app.get("/api/session/{session_id}")
     def get_session(session_id: str) -> dict[str, Any]:
@@ -147,10 +170,12 @@ def create_app() -> FastAPI:
             if crop.ndim != 2 or crop.shape != (settings.mouth_size, settings.mouth_size):
                 continue
             mouths.append(crop)
-        if len(mouths) < 5:
+        n_in = len(body.frames_b64)
+        min_mouths = max(5, n_in // 4) if n_in else 5
+        if len(mouths) < min_mouths:
             raise HTTPException(
                 400,
-                "need at least 5 mouth frames (face/mouth not detected in enough frames)",
+                "face missing — look at the camera and retry this same prompt",
             )
         path = save_recording_sample(settings.data_dir, body.transcript, mouths, body.prompt_id)
         return {"saved": str(path), "frames": len(mouths), "video_only": True, "audio": False}

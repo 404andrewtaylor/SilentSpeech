@@ -12,12 +12,36 @@
     <p class="tagline">Lips → text. No microphone. No audio.</p>
   </header>
   <nav class="tabs">
-    <button type="button" data-tab="calibrate" class="active">Calibrate</button>
+    <button type="button" data-tab="record" class="active">Record for training</button>
+    <button type="button" data-tab="calibrate">Calibrate</button>
     <button type="button" data-tab="live">Live read</button>
-    <button type="button" data-tab="record">Record for training</button>
   </nav>
 
-  <section id="panel-calibrate" class="panel active">
+  <section id="panel-record" class="panel active">
+    <p id="record-progress" class="record-progress">Loading prompts…</p>
+    <p class="hint record-hint">Silently mouth the words on screen. Video only — this page never asks for a microphone. Space or Enter starts the countdown.</p>
+    <div id="record-prompt" class="prompt record-prompt-giant"></div>
+    <p id="record-face-warn" class="record-face-warn" aria-live="polite"></p>
+    <div id="record-countdown" class="record-countdown" aria-live="polite"></div>
+    <div class="record-stage">
+      <div class="video-wrap record-cam">
+        <video id="cam-rec" playsinline muted></video>
+        <div class="video-wrap small record-mouth">
+          <img id="record-mouth-crop" alt="mouth crop" />
+        </div>
+      </div>
+    </div>
+    <div id="record-complete" class="record-complete" hidden>
+      Session complete — tell the chat you are done
+    </div>
+    <div class="record-actions">
+      <button type="button" id="btn-record-start">Start countdown (Space)</button>
+      <button type="button" id="btn-record-skip" class="secondary">Skip (only if you must)</button>
+    </div>
+    <p id="record-status"></p>
+  </section>
+
+  <section id="panel-calibrate" class="panel">
     <div class="video-wrap">
       <video id="cam-cal" playsinline muted></video>
       <canvas id="overlay-cal" class="overlay"></canvas>
@@ -41,18 +65,6 @@
     <p class="meta">Confidence: <span id="live-conf">0</span></p>
     <button type="button" id="btn-live-start">Start</button>
     <button type="button" id="btn-live-stop">Stop</button>
-  </section>
-
-  <section id="panel-record" class="panel">
-    <p class="hint">Record silent lip videos matching the on-screen prompt (video only).</p>
-    <div id="record-prompt" class="prompt"></div>
-    <div id="record-countdown" class="prompt"></div>
-    <div class="video-wrap">
-      <video id="cam-rec" playsinline muted></video>
-    </div>
-    <button type="button" id="btn-record-start">Start countdown</button>
-    <button type="button" id="btn-record-next">Next sentence</button>
-    <p id="record-status"></p>
   </section>
 
   <script src="/static/app.js"></script>

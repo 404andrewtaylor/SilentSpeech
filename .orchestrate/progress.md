@@ -2,39 +2,23 @@
 
 - Status: done
 - Orchestrator: grok 4.6 high
-- Executor: composer 2.5 high fast
-- Verifier: grok 4.6 high (follow-up)
-- Task: Public SilentSpeech lip-reading app (no audio)
+- Executor: grok 4.6
+- Verifier: grok 4.6
+- Task: Expand Record corpus + studio UI so one sitting is enough for personal CTC fine-tune
 - Acceptance commands:
-  - `test -f pyproject.toml`
   - `pytest -q`
-  - FastAPI TestClient `/health`, `/api/calibration`
-  - `audio: false` in `silentspeech/static/app.js`; no sounddevice/pyaudio
-  - `gh repo view --json url,isPrivate,nameWithOwner`
-  - `python -m silentspeech --help`
+  - `curl http://127.0.0.1:8765/health`
+  - `curl http://127.0.0.1:8765/api/visemes` → recording_prompts >= 80 with duration_sec in 3–6
+  - Browser: http://127.0.0.1:8765/?tab=record giant prompt + webcam
 - Last evidence:
-  - command: `gh repo view --json url,isPrivate,nameWithOwner`
-  - exit code: 0
-  - output (tail): `{"isPrivate":false,"nameWithOwner":"404andrewtaylor/SilentSpeech","url":"https://github.com/404andrewtaylor/SilentSpeech"}`
   - command: `pytest -q`
   - exit code: 0
-  - output (tail): `13 passed, 1 warning in 2.13s`
-  - command: `make download-model`
-  - exit code: 0
-  - output (tail): `Downloaded: {'lipread_ctc.int8.onnx': ..., 'tokens.json': ...}` SHA256 matched; health `onnx_model: true`
-  - command: `git push origin HEAD`
-  - exit code: 0
-  - output (tail): `5ebca5d..1236ff3  HEAD -> main` (no force)
-- Open items: none
-- Next command: `python3 -m silentspeech` then open http://127.0.0.1:8765
-
-## Secrets scan (verifier)
-
-- No API keys, tokens, passwords, `.env`, Cursor keys, gh tokens, ntfy topics found in tree or history.
-- Dummy `data/calibration/profile.json` (test scores, no images) removed from index in `1236ff3`; gitignored. Still present in initial commit `5ebca5d` history (not a credential; no rewrite).
-- `.gitignore` covers env, credentials, calibration profiles, user recordings, weights, venv, media.
-- Force-push: no.
-
-## User recording
-
-YES — Record tab exists; backend saves MediaPipe 96×96 mouth crops + metadata under `data/user/` (gitignored, `video_only`, no audio). Calibrate first, then Record.
+  - output (tail): `18 passed, 1 warning in 3.15s`
+  - command: `python3 -m silentspeech` (port 8765)
+  - exit code: running
+  - output (tail): `Uvicorn running on http://127.0.0.1:8765`
+  - health: `{"status":"ok","audio":false,"onnx_model":true,"user_checkpoint":false}`
+  - visemes: 110 prompts, duration_sec 3.0–5.25
+  - browser: Record tab, `0 / 110 captured · 110 remaining`, giant `pop bob mom`, webcam wrap + mouth-crop inset, no mic UI
+- Open items: none for this recording-UI task
+- Next command: user records at http://127.0.0.1:8765/?tab=record

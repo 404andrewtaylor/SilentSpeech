@@ -48,6 +48,66 @@ video, #mouth-crop { width: 100%; height: 100%; object-fit: cover; display: bloc
   margin: 0.75rem 0;
 }
 .prompt { font-size: 2rem; font-weight: 700; margin: 1rem 0; line-height: 1.3; }
+.record-prompt-giant {
+  font-size: clamp(2.2rem, 6vw, 3.6rem);
+  font-weight: 800;
+  color: #fff;
+  background: #000;
+  border: 3px solid #f4f7fb;
+  padding: 1.25rem 1.5rem;
+  border-radius: 10px;
+  line-height: 1.25;
+  letter-spacing: 0.01em;
+  text-align: center;
+  min-height: 4.5rem;
+  margin: 0.75rem 0;
+}
+.record-progress {
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: var(--accent);
+  margin: 0 0 0.35rem;
+}
+.record-hint { margin: 0 0 0.5rem; }
+.record-countdown {
+  font-size: 4rem;
+  font-weight: 800;
+  color: var(--ok);
+  text-align: center;
+  min-height: 4.5rem;
+  margin: 0.25rem 0;
+}
+.record-stage .video-wrap.record-cam {
+  max-width: 720px;
+  width: 100%;
+}
+.record-mouth {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  max-width: 140px;
+  border: 2px solid var(--accent);
+  border-radius: 8px;
+  background: #000;
+}
+.record-face-warn {
+  color: var(--warn);
+  font-weight: 700;
+  min-height: 1.4rem;
+  margin: 0;
+}
+.record-complete {
+  font-size: 2rem;
+  font-weight: 800;
+  color: var(--ok);
+  background: #0a2a1a;
+  border: 2px solid var(--ok);
+  padding: 1.5rem;
+  border-radius: 10px;
+  text-align: center;
+  margin: 1rem 0;
+}
+.record-actions { margin: 0.75rem 0; }
 .checklist { list-style: none; padding: 0; }
 .checklist li.pass { color: var(--ok); }
 .checklist li.fail { color: var(--warn); }
@@ -61,4 +121,10 @@ button {
   cursor: pointer;
   margin-right: 0.5rem;
 }
+button.secondary {
+  background: #2a3644;
+  color: var(--fg);
+  border: 1px solid #3a4a5c;
+}
+button:disabled { opacity: 0.5; cursor: not-allowed; }
 .hint { opacity: 0.85; }
