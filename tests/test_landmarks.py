@@ -81,4 +81,4 @@ def test_process_bgr_landmarks_count_as_face_even_if_mouth_tiny():
     assert lf.face_in_frame is True
     assert lf.landmarks_xy is not None
     assert isinstance(lf, LandmarkFrame)
-    assert lf.crop_mode in (None, "lips", "face_lower_third")
+    assert lf.crop_mode in (None, "lips", "face_lower_third", "lower_face")

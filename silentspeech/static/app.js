@@ -114,11 +114,67 @@ function applyRoiFromFrame(data) {
       frame_width: data.frame_width,
       frame_height: data.frame_height,
       mode: data.crop_mode || "lips",
+      anchors: data.anchors || null,
     };
   } else if (data.face_in_frame === false) {
     lastRoi = null;
   }
   if (data.mouth_crop_b64) acceptRoiJpeg(data.mouth_crop_b64);
+}
+
+/** Keep in sync with silentspeech/vision/overlay.py::map_native_roi_to_display. */
+function mapNativeRectToDisplay(
+  x0,
+  y0,
+  x1,
+  y1,
+  frameW,
+  frameH,
+  videoW,
+  videoH,
+  displayW,
+  displayH,
+  objectFit,
+  mirrorX
+) {
+  if (!(frameW > 0 && frameH > 0 && videoW > 0 && videoH > 0 && displayW > 0 && displayH > 0)) {
+    return { x0: 0, y0: 0, x1: 0, y1: 0 };
+  }
+  const sx = videoW / frameW;
+  const sy = videoH / frameH;
+  x0 *= sx;
+  x1 *= sx;
+  y0 *= sy;
+  y1 *= sy;
+  const fit = (objectFit || "cover").trim().toLowerCase();
+  let dx0;
+  let dy0;
+  let dx1;
+  let dy1;
+  if (fit === "fill") {
+    dx0 = x0 * (displayW / videoW);
+    dx1 = x1 * (displayW / videoW);
+    dy0 = y0 * (displayH / videoH);
+    dy1 = y1 * (displayH / videoH);
+  } else {
+    const scale =
+      fit === "contain"
+        ? Math.min(displayW / videoW, displayH / videoH)
+        : Math.max(displayW / videoW, displayH / videoH);
+    const ox = (displayW - videoW * scale) / 2;
+    const oy = (displayH - videoH * scale) / 2;
+    dx0 = x0 * scale + ox;
+    dy0 = y0 * scale + oy;
+    dx1 = x1 * scale + ox;
+    dy1 = y1 * scale + oy;
+  }
+  if (mirrorX) {
+    const mx0 = displayW - dx1;
+    const mx1 = displayW - dx0;
+    dx0 = mx0;
+    dx1 = mx1;
+  }
+  return { x0: dx0, y0: dy0, x1: dx1, y1: dy1 };
 }
 
 function drawLocalMouth(ctx, video, roi) {
@@ -147,23 +203,67 @@ function drawMouthOverlay(overlay, video, roi) {
   if (!overlay || !video) return;
   const vw = video.videoWidth;
   const vh = video.videoHeight;
-  if (!vw || !vh) return;
-  if (overlay.width !== vw || overlay.height !== vh) {
-    overlay.width = vw;
-    overlay.height = vh;
+  const displayW = overlay.clientWidth || video.clientWidth;
+  const displayH = overlay.clientHeight || video.clientHeight;
+  if (!vw || !vh || !displayW || !displayH) return;
+  const dpr = window.devicePixelRatio || 1;
+  const bw = Math.max(1, Math.round(displayW * dpr));
+  const bh = Math.max(1, Math.round(displayH * dpr));
+  if (overlay.width !== bw || overlay.height !== bh) {
+    overlay.width = bw;
+    overlay.height = bh;
   }
   const ctx = overlay.getContext("2d");
-  ctx.clearRect(0, 0, overlay.width, overlay.height);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, displayW, displayH);
   if (!roi) return;
   const fw = roi.frame_width || vw;
   const fh = roi.frame_height || vh;
-  const x = roi.x0 * (vw / fw);
-  const y = roi.y0 * (vh / fh);
-  const boxW = (roi.x1 - roi.x0) * (vw / fw);
-  const boxH = (roi.y1 - roi.y0) * (vh / fh);
-  ctx.strokeStyle = roi.mode === "lips" ? "#3dd68c" : "#f5a623";
-  ctx.lineWidth = Math.max(2, Math.round(vw / 240));
-  ctx.strokeRect(x, y, boxW, boxH);
+  const fit = (getComputedStyle(video).objectFit || "cover").trim();
+  const box = mapNativeRectToDisplay(
+    roi.x0,
+    roi.y0,
+    roi.x1,
+    roi.y1,
+    fw,
+    fh,
+    vw,
+    vh,
+    displayW,
+    displayH,
+    fit,
+    true
+  );
+  const boxW = box.x1 - box.x0;
+  const boxH = box.y1 - box.y0;
+  ctx.strokeStyle = roi.mode === "face_lower_third" ? "#f5a623" : "#3dd68c";
+  ctx.lineWidth = Math.max(2, displayW / 240);
+  ctx.strokeRect(box.x0, box.y0, boxW, boxH);
+  if (roi.anchors) {
+    ctx.fillStyle = "rgba(245, 246, 248, 0.55)";
+    const r = Math.max(2.5, displayW / 220);
+    for (const key of ["left_eye", "right_eye", "nose"]) {
+      const p = roi.anchors[key];
+      if (!p || p.length < 2) continue;
+      const mapped = mapNativeRectToDisplay(
+        p[0],
+        p[1],
+        p[0],
+        p[1],
+        fw,
+        fh,
+        vw,
+        vh,
+        displayW,
+        displayH,
+        fit,
+        true
+      );
+      ctx.beginPath();
+      ctx.arc((mapped.x0 + mapped.x1) / 2, (mapped.y0 + mapped.y1) / 2, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
 }
 
 function paintMouthLoop() {
@@ -223,8 +323,12 @@ function faceStatusFromFrame(data) {
     );
     return;
   }
-  if (data.face_in_frame && data.crop_mode === "lips" && data.mouth_ok) {
-    setFaceStatus("ok", "Mouth locked (lip landmarks)");
+  if (
+    data.face_in_frame &&
+    (data.crop_mode === "lips" || data.crop_mode === "lower_face") &&
+    data.mouth_ok
+  ) {
+    setFaceStatus("ok", "Mouth locked (face landmarks)");
     return;
   }
   if (data.face_in_frame && data.crop_mode === "face_lower_third") {

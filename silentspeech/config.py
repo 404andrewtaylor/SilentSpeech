@@ -22,7 +22,9 @@ class Settings(BaseSettings):
     window_frames: int = 50
     stride_frames: int = 10
 
-    # MediaPipe Face Mesh outer + inner lip rings (not a face-center guess).
+    # MediaPipe Face Mesh outer + inner lip rings. Used to size the lower-face
+    # window when they agree with the eye–nose–chin frame; crop position is
+    # not the raw lip min/max.
     mouth_indices: tuple[int, ...] = (
         # outer
         61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291, 375, 321, 405, 314, 17, 84, 181, 91, 146,

@@ -187,6 +187,7 @@ def test_frontend_passage_default_and_live_mouth():
     assert "crop_mode" in js
     assert "h * 0.52" not in js
     assert "drawMouthOverlay" in js
+    assert "mapNativeRectToDisplay" in js
     # Live inset must keep drawing even while capture is busy.
     assert "if (recordBusy) return;" in js
     assert js.count("paintMouthLoop") >= 2

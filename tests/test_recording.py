@@ -66,6 +66,12 @@ def test_frontend_video_only_and_scaled_capture():
     assert "setTimeout(r, 4000)" not in js
     assert "microphone" not in js.lower() or "no microphone" in js.lower()
     assert "scaleX(-1)" in css
+    scale_idx = css.find("transform: scaleX(-1)")
+    selector = css[css.rfind("}", 0, scale_idx) + 1 : css.rfind("{", 0, scale_idx)]
+    assert "video" in selector
+    assert "canvas.overlay" not in selector
+    assert "mapNativeRectToDisplay" in js
+    assert "devicePixelRatio" in js
     assert "record-face-status" in html
     assert "overlay-rec" in html
     assert "Mouth locked" in js
