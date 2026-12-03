@@ -67,8 +67,11 @@ def train_epoch(
         optimizer.step()
         total += float(loss.item())
         count += 1
+        del logits, log_probs, loss
     if skipped_len:
         print(f"  skipped {skipped_len} length-mismatched or non-finite batches", flush=True)
+    if device.type == "mps" and hasattr(torch, "mps"):
+        torch.mps.empty_cache()
     return total / max(1, count)
 
 
@@ -129,26 +132,28 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    def save(epochs_done: int, loss: float) -> None:
+        torch.save(
+            {
+                "state_dict": model.state_dict(),
+                "num_classes": model.fc.out_features,
+                "epochs": epochs_done,
+                "train_loss": loss,
+                "n_trainable": len(ds),
+                "n_cards": ds.n_cards,
+                "n_passage": ds.n_passage,
+            },
+            out_path,
+        )
+        print("Saved", out_path, f"epochs={epochs_done}", flush=True)
 
     last_loss = 0.0
     for ep in range(args.epochs):
         last_loss = train_epoch(model, loader, optimizer, device)
         print(f"epoch {ep + 1}/{args.epochs} loss={last_loss:.4f}", flush=True)
-
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    torch.save(
-        {
-            "state_dict": model.state_dict(),
-            "num_classes": model.fc.out_features,
-            "epochs": args.epochs,
-            "train_loss": last_loss,
-            "n_trainable": len(ds),
-            "n_cards": ds.n_cards,
-            "n_passage": ds.n_passage,
-        },
-        out_path,
-    )
-    print("Saved", out_path, flush=True)
+        save(ep + 1, last_loss)
     return 0
 
 
