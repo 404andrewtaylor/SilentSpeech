@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -15,11 +16,14 @@ from pydantic import BaseModel, Field
 from silentspeech.calibration.scoring import mouth_visibility_from_roi, score_calibration
 from silentspeech.calibration.store import CalibrationProfile, load_profile, save_profile
 from silentspeech.config import get_settings
+from silentspeech.data.passage import passage_payload
 from silentspeech.data.recording import (
+    PassageSession,
     capture_duration_sec,
     list_recording_index,
     majority_mouth_required,
     mouth_frames_sufficient,
+    save_passage_segments,
     save_recording_sample,
 )
 from silentspeech.inference.streaming import StreamingDecoder
@@ -45,12 +49,40 @@ class RecordingPayload(BaseModel):
     prompt_id: str | None = None
 
 
+class PassageStartIn(BaseModel):
+    passage_id: str = "passage-v1"
+
+
+class PassageFrameIn(BaseModel):
+    t_ms: float
+    image_b64: str
+
+
+class PassageChunkIn(BaseModel):
+    session_id: str
+    frames: list[PassageFrameIn] = Field(default_factory=list)
+
+
+class PassageSentenceWindow(BaseModel):
+    id: str
+    text: str
+    t_start_ms: float
+    t_end_ms: float
+
+
+class PassageFinishIn(BaseModel):
+    session_id: str
+    sentences: list[PassageSentenceWindow] = Field(default_factory=list)
+    aborted: bool = False
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     static_dir = Path(__file__).resolve().parent.parent / "static"
     app = FastAPI(title="SilentSpeech", description="Visual-only lip reading")
     landmarks = FaceLandmarkRunner(settings)
     sessions: dict[str, StreamingDecoder] = {}
+    passage_sessions: dict[str, PassageSession] = {}
 
     @app.get("/health")
     def health() -> dict[str, Any]:
@@ -95,6 +127,7 @@ def create_app() -> FastAPI:
             item["duration_sec"] = capture_duration_sec(str(item.get("text") or ""))
         data["recording_prompts"] = prompts
         data["recording_sentences"] = [str(x.get("text") or "") for x in prompts]
+        data["recording_passage"] = passage_payload()
         return data
 
     @app.get("/api/recordings")
@@ -233,6 +266,75 @@ def create_app() -> FastAPI:
             "frames_in": n_in,
             "video_only": True,
             "audio": False,
+        }
+
+    def _decode_jpeg(image_b64: str) -> np.ndarray | None:
+        raw = base64.b64decode(image_b64.split(",")[-1])
+        arr = np.frombuffer(raw, dtype=np.uint8)
+        frame = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+        return frame
+
+    def _mouth_jpeg_b64(crop: np.ndarray | None) -> str | None:
+        if crop is None:
+            return None
+        _, buf = cv2.imencode(".jpg", crop)
+        return base64.b64encode(buf).decode("ascii")
+
+    @app.post("/api/recording/session")
+    def start_passage_session(body: PassageStartIn) -> dict[str, Any]:
+        sid = "ps-" + uuid.uuid4().hex[:12]
+        passage_sessions[sid] = PassageSession(sid, body.passage_id)
+        return {
+            "session_id": sid,
+            "passage_id": body.passage_id,
+            "audio": False,
+            "video_only": True,
+        }
+
+    @app.post("/api/recording/chunk")
+    def ingest_passage_chunk(body: PassageChunkIn) -> dict[str, Any]:
+        session = passage_sessions.get(body.session_id)
+        if session is None:
+            raise HTTPException(404, {"code": "session_missing", "message": "Unknown passage session"})
+        n_in = 0
+        for item in body.frames:
+            frame = _decode_jpeg(item.image_b64)
+            if frame is None:
+                continue
+            n_in += 1
+            lf = landmarks.process_bgr(frame)
+            crop = None
+            if lf.roi is not None and lf.mouth_ok:
+                crop = landmarks.mouth_crop(frame, lf.roi)
+                if crop.ndim != 2 or crop.shape != (settings.mouth_size, settings.mouth_size):
+                    crop = None
+            session.add_frame(item.t_ms, crop, lf.face_in_frame, lf.mouth_ok and crop is not None)
+        return {
+            "received": n_in,
+            "stream_frames": len(session),
+            "mouth_crop_b64": _mouth_jpeg_b64(session.last_crop),
+            "face_in_frame": session.last_face_ok,
+            "mouth_ok": session.last_mouth_ok,
+            "audio": False,
+            "video_only": True,
+        }
+
+    @app.post("/api/recording/finish")
+    def finish_passage_session(body: PassageFinishIn) -> dict[str, Any]:
+        session = passage_sessions.get(body.session_id)
+        if session is None:
+            raise HTTPException(404, {"code": "session_missing", "message": "Unknown passage session"})
+        sentences = [s.model_dump() for s in body.sentences]
+        paths = save_passage_segments(settings.data_dir, session, sentences)
+        passage_sessions.pop(body.session_id, None)
+        return {
+            "saved": len(paths),
+            "samples": [str(p) for p in paths],
+            "stream_frames": len(session),
+            "aborted": body.aborted,
+            "audio": False,
+            "video_only": True,
+            "message": "Session complete — tell the chat you are done.",
         }
 
     @app.websocket("/ws/live/{session_id}")

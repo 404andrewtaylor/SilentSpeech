@@ -18,8 +18,10 @@ class UserLipDataset(Dataset):
         self.root = root
         self.samples: list[tuple[Path, str]] = []
         if root.is_dir():
-            for meta in root.glob("*/metadata.json"):
+            for meta in sorted(root.glob("*/metadata.json")):
                 data = json.loads(meta.read_text())
+                if data.get("exclude") or data.get("bad"):
+                    continue
                 transcript = data.get("transcript", "").strip()
                 crops = meta.parent / "mouth_crops.npy"
                 if crops.is_file() and transcript:

@@ -2,6 +2,11 @@
 
 const API = "";
 const DONE_KEY = "silentspeech.record.done.v1";
+const PASSAGE_DONE_KEY = "silentspeech.passage.done.v1";
+const FRAME_MS = 40;
+const CHUNK_FRAMES = 6;
+const ROI_FRESH_MS = 280;
+
 let stream = null;
 let liveTimer = null;
 let sessionId = "web-" + Math.random().toString(36).slice(2);
@@ -11,13 +16,29 @@ let recordIndex = 0;
 let recordDone = new Set();
 let recordBusy = false;
 let recordPreviewTimer = null;
+let recordPreviewInFlight = false;
 let calVisemeDone = new Set();
 let calTimer = null;
+let captureCanvas = null;
+let mouthRaf = 0;
+let lastRoiBitmap = null;
+let lastRoiAt = 0;
+let lastFaceOk = false;
+let lastFaceKind = "";
+let recordMode = "passage";
+let recordPassage = null;
+let passageAbort = false;
+let passageRunning = false;
 
 function captureDurationSec(text) {
   const words = (text || "").trim().split(/\s+/).filter(Boolean).length || 1;
   const raw = 1.2 + 0.45 * words;
   return Math.min(6, Math.max(3, raw));
+}
+
+function captureCanvasEl() {
+  if (!captureCanvas) captureCanvas = document.createElement("canvas");
+  return captureCanvas;
 }
 
 async function getCamera(videoEl) {
@@ -38,11 +59,72 @@ function captureFrame(videoEl) {
   const w = videoEl.videoWidth;
   const h = videoEl.videoHeight;
   if (!w || !h) return null;
-  const c = document.createElement("canvas");
-  c.width = w;
-  c.height = h;
+  const c = captureCanvasEl();
+  if (c.width !== w || c.height !== h) {
+    c.width = w;
+    c.height = h;
+  }
   c.getContext("2d").drawImage(videoEl, 0, 0);
-  return c.toDataURL("image/jpeg", 0.85);
+  return c.toDataURL("image/jpeg", 0.72);
+}
+
+function activeMouthCanvas() {
+  const cal = document.getElementById("panel-calibrate");
+  if (cal && cal.classList.contains("active")) {
+    return document.getElementById("cal-mouth-crop");
+  }
+  return document.getElementById("record-mouth-crop");
+}
+
+function activeMouthVideo() {
+  const cal = document.getElementById("panel-calibrate");
+  if (cal && cal.classList.contains("active")) {
+    return document.getElementById("cam-cal");
+  }
+  const rec = document.getElementById("panel-record");
+  if (rec && rec.classList.contains("active")) {
+    return document.getElementById("cam-rec");
+  }
+  return null;
+}
+
+function drawLocalMouth(ctx, video) {
+  const w = video.videoWidth;
+  const h = video.videoHeight;
+  if (!w || !h) return;
+  const side = Math.min(w, h) * 0.38;
+  const sx = (w - side) / 2;
+  const sy = Math.min(h - side, h * 0.52);
+  ctx.filter = "grayscale(1)";
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(video, sx, sy, side, side, 0, 0, ctx.canvas.width, ctx.canvas.height);
+  ctx.filter = "none";
+}
+
+function paintMouthLoop() {
+  const canvas = activeMouthCanvas();
+  const video = activeMouthVideo();
+  if (canvas && video) {
+    const ctx = canvas.getContext("2d");
+    const now = performance.now();
+    if (lastRoiBitmap && now - lastRoiAt < ROI_FRESH_MS) {
+      ctx.filter = "none";
+      ctx.drawImage(lastRoiBitmap, 0, 0, canvas.width, canvas.height);
+    } else if (video.videoWidth) {
+      drawLocalMouth(ctx, video);
+    }
+  }
+  mouthRaf = requestAnimationFrame(paintMouthLoop);
+}
+
+function acceptRoiJpeg(b64) {
+  if (!b64) return;
+  const im = new Image();
+  im.onload = () => {
+    lastRoiBitmap = im;
+    lastRoiAt = performance.now();
+  };
+  im.src = b64.indexOf("data:") === 0 ? b64 : `data:image/jpeg;base64,${b64}`;
 }
 
 function setFaceStatus(kind, text) {
@@ -52,6 +134,8 @@ function setFaceStatus(kind, text) {
   el.classList.remove("ok", "warn", "err");
   if (kind) el.classList.add(kind);
   label.textContent = text;
+  lastFaceKind = kind || "";
+  lastFaceOk = kind === "ok";
 }
 
 function faceStatusFromFrame(data) {
@@ -92,7 +176,78 @@ function currentPrompt() {
   return recordPrompts[recordIndex] || null;
 }
 
-function renderRecordPrompt() {
+function passageComplete() {
+  try {
+    return localStorage.getItem(PASSAGE_DONE_KEY) === (recordPassage && recordPassage.id);
+  } catch (_) {
+    return false;
+  }
+}
+
+function markPassageComplete() {
+  if (recordPassage) localStorage.setItem(PASSAGE_DONE_KEY, recordPassage.id);
+}
+
+function formatDuration(sec) {
+  const s = Math.max(0, Math.round(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${String(r).padStart(2, "0")}`;
+}
+
+function applyRecordMode() {
+  const classicOn = document.getElementById("toggle-classic-cards").checked;
+  recordMode = classicOn ? "classic" : "passage";
+  document.getElementById("classic-ui").hidden = !classicOn;
+  document.getElementById("passage-ui").hidden = classicOn;
+  document.getElementById("btn-record-skip").hidden = !classicOn;
+  const abortBtn = document.getElementById("btn-record-abort");
+  abortBtn.hidden = !(passageRunning && !classicOn);
+  const hint = document.getElementById("record-hint");
+  const startBtn = document.getElementById("btn-record-start");
+  if (classicOn) {
+    hint.textContent =
+      "Silently mouth the words on screen. Video only — this page never asks for a microphone. Space or Enter starts the countdown.";
+    startBtn.textContent = "Start countdown (Space)";
+  } else {
+    hint.textContent =
+      "One giant silent read. Wait for a green face light, then Space once. Text auto-advances. Space aborts. Video only — no microphone.";
+    startBtn.textContent = "Start reading (Space)";
+  }
+  renderRecordPrompt();
+}
+
+function renderPassageIdle() {
+  const currentEl = document.getElementById("passage-current");
+  const upcomingEl = document.getElementById("passage-upcoming");
+  const completeEl = document.getElementById("record-complete");
+  const startBtn = document.getElementById("btn-record-start");
+  const progress = document.getElementById("record-progress");
+  if (!recordPassage) {
+    currentEl.textContent = "Loading passage…";
+    upcomingEl.textContent = "";
+    return;
+  }
+  const done = passageComplete();
+  completeEl.hidden = !done;
+  startBtn.disabled = recordBusy || done;
+  progress.textContent = done
+    ? `${recordPassage.sentence_count} sentences · ${formatDuration(recordPassage.duration_sec)} · saved`
+    : `${recordPassage.sentence_count} sentences · about ${formatDuration(recordPassage.duration_sec)} silent reading`;
+  if (done) {
+    currentEl.textContent = "";
+    upcomingEl.textContent = "";
+    return;
+  }
+  const first = recordPassage.sentences[0];
+  currentEl.textContent = first ? first.text : "";
+  upcomingEl.innerHTML = recordPassage.sentences
+    .slice(1, 4)
+    .map((s, i) => `<div class="${i === 0 ? "next-line" : ""}">${s.text}</div>`)
+    .join("");
+}
+
+function renderClassicPrompt() {
   const total = recordPrompts.length;
   const captured = recordDone.size;
   const remaining = Math.max(0, total - captured);
@@ -124,6 +279,11 @@ function renderRecordPrompt() {
   promptEl.textContent = shown ? shown.text : "(no prompts)";
 }
 
+function renderRecordPrompt() {
+  if (recordMode === "passage") renderPassageIdle();
+  else renderClassicPrompt();
+}
+
 function setTab(name) {
   document.querySelectorAll(".tabs button").forEach((b) => {
     b.classList.toggle("active", b.dataset.tab === name);
@@ -147,6 +307,7 @@ async function loadVisemes() {
     text,
     duration_sec: captureDurationSec(text),
   }));
+  recordPassage = visemeData.recording_passage || null;
   const box = document.getElementById("viseme-prompts");
   box.innerHTML = "";
   (visemeData.prompts || []).forEach((p) => {
@@ -167,6 +328,10 @@ async function restoreRecordProgress() {
     const r = await fetch(`${API}/api/recordings`);
     const data = await r.json();
     serverIds = (data.items || []).map((x) => x.prompt_id).filter(Boolean);
+    const passageIds = new Set((recordPassage && recordPassage.sentences || []).map((s) => s.id));
+    if (recordPassage && serverIds.some((id) => passageIds.has(id))) {
+      markPassageComplete();
+    }
   } catch (_) {
     /* offline / first load */
   }
@@ -181,7 +346,7 @@ async function restoreRecordProgress() {
   persistDone();
   const next = firstIncompleteIndex();
   recordIndex = next >= 0 ? next : 0;
-  renderRecordPrompt();
+  applyRecordMode();
 }
 
 function updateCalChecklist(metrics) {
@@ -220,7 +385,8 @@ async function startCalLoop() {
     });
     const lastMetrics = await res.json();
     updateCalChecklist(lastMetrics);
-  }, 400);
+    if (lastMetrics.mouth_crop_b64) acceptRoiJpeg(lastMetrics.mouth_crop_b64);
+  }, 200);
 }
 
 async function startRecordPreview() {
@@ -249,23 +415,26 @@ async function startRecordPreview() {
   recordPreviewTimer = setInterval(async () => {
     if (!document.getElementById("panel-record").classList.contains("active")) return;
     if (recordBusy) return;
-    const b64 = captureFrame(video);
-    if (!b64) {
-      setFaceStatus("warn", "Waiting for camera frame…");
-      return;
+    if (recordPreviewInFlight) return;
+    recordPreviewInFlight = true;
+    try {
+      const b64 = captureFrame(video);
+      if (!b64) {
+        setFaceStatus("warn", "Waiting for camera frame…");
+        return;
+      }
+      const res = await fetch(`${API}/api/frame`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ image_b64: b64, session_id: "record-preview" }),
+      });
+      const data = await res.json();
+      faceStatusFromFrame(data);
+      if (data.mouth_crop_b64) acceptRoiJpeg(data.mouth_crop_b64);
+    } finally {
+      recordPreviewInFlight = false;
     }
-    const res = await fetch(`${API}/api/frame`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ image_b64: b64, session_id: "record-preview" }),
-    });
-    const data = await res.json();
-    faceStatusFromFrame(data);
-    if (data.mouth_crop_b64) {
-      document.getElementById("record-mouth-crop").src =
-        `data:image/jpeg;base64,${data.mouth_crop_b64}`;
-    }
-  }, 400);
+  }, 150);
 }
 
 document.getElementById("btn-save-cal").onclick = async () => {
@@ -326,9 +495,6 @@ document.getElementById("btn-live-stop").onclick = () => {
   liveTimer = null;
 };
 
-let recordFrames = [];
-let recordCapture = null;
-
 function skipCurrentPrompt() {
   if (recordBusy) return;
   if (!recordPrompts.length) return;
@@ -346,9 +512,37 @@ function skipCurrentPrompt() {
 }
 
 document.getElementById("btn-record-skip").onclick = skipCurrentPrompt;
+document.getElementById("toggle-classic-cards").onchange = applyRecordMode;
 
-document.getElementById("btn-record-start").onclick = async () => {
-  if (recordBusy) return;
+function requireFaceToStart() {
+  if (lastFaceOk) return true;
+  document.getElementById("record-status").textContent =
+    "Wait until the face light is green, then press Space.";
+  return false;
+}
+
+function renderPassageSentence(sentences, index, elapsedSec, durationSec) {
+  const sent = sentences[index];
+  const currentEl = document.getElementById("passage-current");
+  const upcomingEl = document.getElementById("passage-upcoming");
+  const words = sent.text.split(/\s+/);
+  const pause = (recordPassage && recordPassage.pause_sec) || 0.6;
+  const speak = Math.max(0.05, durationSec - pause);
+  const t = Math.min(elapsedSec, speak);
+  const idx = Math.min(words.length - 1, Math.floor((t / speak) * words.length));
+  currentEl.innerHTML = words
+    .map((w, i) => {
+      const cls = i < idx ? "word done" : i === idx ? "word on" : "word";
+      return `<span class="${cls}">${w}</span>`;
+    })
+    .join(" ");
+  upcomingEl.innerHTML = sentences
+    .slice(index + 1, index + 4)
+    .map((s, i) => `<div class="${i === 0 ? "next-line" : ""}">${s.text}</div>`)
+    .join("");
+}
+
+async function startClassicCapture() {
   const prompt = currentPrompt();
   if (!prompt || recordDone.has(prompt.id)) {
     renderRecordPrompt();
@@ -366,7 +560,8 @@ document.getElementById("btn-record-start").onclick = async () => {
   renderRecordPrompt();
   const cd = document.getElementById("record-countdown");
   const status = document.getElementById("record-status");
-  recordFrames = [];
+  const frames = [];
+  let recordCapture = null;
   try {
     for (let i = 3; i >= 1; i--) {
       cd.textContent = String(i);
@@ -375,11 +570,10 @@ document.getElementById("btn-record-start").onclick = async () => {
     const dur = prompt.duration_sec || captureDurationSec(prompt.text);
     cd.textContent = "Go";
     status.textContent = `Silently mouth the words (${dur.toFixed(1)}s)`;
-    clearInterval(recordCapture);
     recordCapture = setInterval(() => {
       const b64 = captureFrame(video);
-      if (b64) recordFrames.push(b64);
-    }, 40);
+      if (b64) frames.push(b64);
+    }, FRAME_MS);
     await new Promise((r) => setTimeout(r, Math.round(dur * 1000)));
     clearInterval(recordCapture);
     cd.textContent = "Saving…";
@@ -388,7 +582,7 @@ document.getElementById("btn-record-start").onclick = async () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         transcript: prompt.text,
-        frames_b64: recordFrames,
+        frames_b64: frames,
         prompt_id: prompt.id,
       }),
     });
@@ -413,23 +607,184 @@ document.getElementById("btn-record-start").onclick = async () => {
     cd.textContent = "";
     renderRecordPrompt();
   } finally {
+    if (recordCapture) clearInterval(recordCapture);
     recordBusy = false;
     renderRecordPrompt();
   }
+}
+
+async function startPassageCapture() {
+  if (!recordPassage || !recordPassage.sentences || !recordPassage.sentences.length) {
+    document.getElementById("record-status").textContent = "Passage failed to load.";
+    return;
+  }
+  if (passageComplete()) {
+    renderRecordPrompt();
+    return;
+  }
+  const video = document.getElementById("cam-rec");
+  try {
+    await getCamera(video);
+  } catch (_) {
+    document.getElementById("record-status").textContent =
+      "Camera blocked — allow video (no microphone).";
+    return;
+  }
+  recordBusy = true;
+  passageRunning = true;
+  passageAbort = false;
+  applyRecordMode();
+  const cd = document.getElementById("record-countdown");
+  const status = document.getElementById("record-status");
+  const startBtn = document.getElementById("btn-record-start");
+  startBtn.disabled = true;
+  const sentences = recordPassage.sentences;
+  const windows = [];
+  let pending = [];
+  let captureTimer = null;
+  let t0 = 0;
+  let sessionIdLocal = null;
+  let uploading = Promise.resolve();
+
+  const flushChunk = (frames) => {
+    if (!frames.length || !sessionIdLocal) return Promise.resolve();
+    uploading = uploading.then(async () => {
+      const res = await fetch(`${API}/api/recording/chunk`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: sessionIdLocal, frames }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (data.mouth_crop_b64) acceptRoiJpeg(data.mouth_crop_b64);
+      if (data.face_in_frame !== undefined) {
+        faceStatusFromFrame({
+          face_in_frame: data.face_in_frame,
+          mouth_ok: data.mouth_ok,
+          detector_ready: true,
+        });
+      }
+    });
+    return uploading;
+  };
+
+  try {
+    for (let i = 3; i >= 1; i--) {
+      if (passageAbort) break;
+      cd.textContent = String(i);
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+    if (passageAbort) return;
+    const started = await fetch(`${API}/api/recording/session`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ passage_id: recordPassage.id }),
+    });
+    const sess = await started.json();
+    sessionIdLocal = sess.session_id;
+    cd.textContent = "Go";
+    status.textContent = "Silently mouth the passage — do not press Space unless you need to abort.";
+    t0 = performance.now();
+    captureTimer = setInterval(() => {
+      const b64 = captureFrame(video);
+      if (!b64) return;
+      pending.push({ t_ms: performance.now() - t0, image_b64: b64 });
+      if (pending.length >= CHUNK_FRAMES) {
+        const chunk = pending.splice(0, CHUNK_FRAMES);
+        flushChunk(chunk);
+      }
+    }, FRAME_MS);
+
+    for (let i = 0; i < sentences.length; i++) {
+      if (passageAbort) break;
+      const sent = sentences[i];
+      const dur = sent.duration_sec || captureDurationSec(sent.text);
+      const tStart = performance.now() - t0;
+      const tEndAt = tStart + dur * 1000;
+      document.getElementById("record-progress").textContent =
+        `${i + 1} / ${sentences.length} · ${formatDuration((recordPassage.duration_sec * 1000 - (performance.now() - t0)) / 1000)} left`;
+      while (!passageAbort && performance.now() - t0 < tEndAt) {
+        renderPassageSentence(sentences, i, (performance.now() - t0 - tStart) / 1000, dur);
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      windows.push({
+        id: sent.id,
+        text: sent.text,
+        t_start_ms: tStart,
+        t_end_ms: performance.now() - t0,
+      });
+    }
+    if (captureTimer) clearInterval(captureTimer);
+    captureTimer = null;
+    if (pending.length) await flushChunk(pending.splice(0));
+    await uploading;
+    cd.textContent = "Saving…";
+    const finish = await fetch(`${API}/api/recording/finish`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        session_id: sessionIdLocal,
+        sentences: windows,
+        aborted: passageAbort,
+      }),
+    });
+    const out = await finish.json().catch(() => ({}));
+    if (!finish.ok) {
+      const detail = out.detail;
+      const msg =
+        typeof detail === "string"
+          ? detail
+          : (detail && detail.message) || "Save failed";
+      status.textContent = `Save failed. ${msg}`;
+      cd.textContent = "";
+      return;
+    }
+    if (!passageAbort) markPassageComplete();
+    document.getElementById("record-complete").hidden = passageAbort;
+    cd.textContent = "";
+    status.textContent = passageAbort
+      ? `Aborted — saved ${out.saved || 0} segments`
+      : `Session complete — tell the chat you are done. Saved ${out.saved || 0} segments.`;
+    renderRecordPrompt();
+  } finally {
+    if (captureTimer) clearInterval(captureTimer);
+    passageRunning = false;
+    recordBusy = false;
+    applyRecordMode();
+  }
+}
+
+document.getElementById("btn-record-start").onclick = async () => {
+  if (recordBusy) return;
+  if (recordMode === "passage" && passageComplete()) {
+    renderRecordPrompt();
+    return;
+  }
+  if (!requireFaceToStart()) return;
+  if (recordMode === "classic") await startClassicCapture();
+  else await startPassageCapture();
+};
+
+document.getElementById("btn-record-abort").onclick = () => {
+  if (passageRunning) passageAbort = true;
 };
 
 document.addEventListener("keydown", (e) => {
   if (!document.getElementById("panel-record").classList.contains("active")) return;
   const tag = (e.target && e.target.tagName) || "";
   if (tag === "INPUT" || tag === "TEXTAREA") return;
-  if (recordBusy) return;
-  if (e.code === "Space" || e.code === "Enter") {
-    e.preventDefault();
-    document.getElementById("btn-record-start").click();
+  if (e.code !== "Space" && e.code !== "Enter") return;
+  e.preventDefault();
+  if (passageRunning) {
+    passageAbort = true;
+    document.getElementById("record-status").textContent = "Aborting after this sentence…";
+    return;
   }
+  if (recordBusy) return;
+  document.getElementById("btn-record-start").click();
 });
 
 const initialTab = new URLSearchParams(location.search).get("tab") || "record";
+paintMouthLoop();
 loadVisemes()
   .then(restoreRecordProgress)
   .then(() => setTab(initialTab));

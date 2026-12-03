@@ -18,9 +18,21 @@
   </nav>
 
   <section id="panel-record" class="panel active">
-    <p id="record-progress" class="record-progress">Loading prompts…</p>
-    <p class="hint record-hint">Silently mouth the words on screen. Video only — this page never asks for a microphone. Space or Enter starts the countdown.</p>
-    <div id="record-prompt" class="prompt record-prompt-giant"></div>
+    <label class="mode-toggle" for="toggle-classic-cards">
+      <input type="checkbox" id="toggle-classic-cards" />
+      Classic cards
+    </label>
+    <p id="record-progress" class="record-progress">Loading passage…</p>
+    <p class="hint record-hint" id="record-hint">Silently mouth the giant text. One Start after the face light is green. Video only — this page never asks for a microphone.</p>
+    <div id="passage-ui">
+      <div id="passage-reader" class="passage-reader">
+        <p id="passage-current" class="passage-current"></p>
+        <div id="passage-upcoming" class="passage-upcoming"></div>
+      </div>
+    </div>
+    <div id="classic-ui" hidden>
+      <div id="record-prompt" class="prompt record-prompt-giant"></div>
+    </div>
     <p id="record-face-status" class="face-status" aria-live="polite">
       <span class="face-dot" aria-hidden="true"></span>
       <span id="record-face-status-text">Checking camera…</span>
@@ -30,24 +42,28 @@
       <div class="video-wrap record-cam">
         <video id="cam-rec" playsinline muted></video>
         <div class="video-wrap small record-mouth">
-          <img id="record-mouth-crop" alt="mouth crop" />
+          <canvas id="record-mouth-crop" width="96" height="96" aria-label="live mouth crop"></canvas>
         </div>
       </div>
     </div>
     <div id="record-complete" class="record-complete" hidden>
-      Session complete — tell the chat you are done
+      Session complete — tell the chat you are done.
     </div>
     <div class="record-actions">
-      <button type="button" id="btn-record-start">Start countdown (Space)</button>
-      <button type="button" id="btn-record-skip" class="secondary">Skip (only if you must)</button>
+      <button type="button" id="btn-record-start">Start reading (Space)</button>
+      <button type="button" id="btn-record-skip" class="secondary" hidden>Skip (only if you must)</button>
+      <button type="button" id="btn-record-abort" class="secondary" hidden>Abort (Space)</button>
     </div>
     <p id="record-status"></p>
   </section>
 
   <section id="panel-calibrate" class="panel">
-    <div class="video-wrap">
+    <div class="video-wrap record-cam">
       <video id="cam-cal" playsinline muted></video>
       <canvas id="overlay-cal" class="overlay"></canvas>
+      <div class="video-wrap small record-mouth">
+        <canvas id="cal-mouth-crop" width="96" height="96" aria-label="live mouth crop"></canvas>
+      </div>
     </div>
     <ul id="cal-checklist" class="checklist"></ul>
     <div id="viseme-prompts"></div>

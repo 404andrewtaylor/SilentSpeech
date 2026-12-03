@@ -69,6 +69,9 @@ def test_frontend_video_only_and_scaled_capture():
     assert "record-face-status" in html
     assert "Face detector not loaded" in js
     assert "Face not visible — look at the camera" not in js
+    assert "audio: false" in js
+    assert "/api/recording/chunk" in js
+    assert "requestAnimationFrame" in js
 
 
 def test_list_recording_index(tmp_path: Path):
