@@ -34,6 +34,7 @@ def test_train_cli_writes_checkpoint(tmp_path: Path):
     rc = train_main(["--data", str(tmp_path), "--epochs", "1", "--out", str(out), "--batch-size", "2"])
     assert rc == 0
     assert out.is_file()
+    assert out.with_name("checkpoint.best.pt").is_file()
 
 
 def test_lipctc_is_small_enough_to_train():

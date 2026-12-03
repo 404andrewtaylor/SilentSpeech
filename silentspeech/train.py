@@ -296,7 +296,21 @@ def main(argv: list[str] | None = None) -> int:
         eval_held_in(model, ds, device, beam_size=args.beam_size, max_passages=16, print_all_cards=True)
         return 0
 
-    if out_path.is_file() and not args.no_resume:
+    resume = out_path.is_file() and not args.no_resume
+    if out_path.is_file() and args.no_resume:
+        try:
+            prev = torch.load(out_path, map_location="cpu", weights_only=False)
+            prev_rel = float(prev.get("card_related") or 0.0)
+            if prev_rel >= 8:
+                print(
+                    f"refusing --no-resume; {out_path} already has card_related={prev_rel}",
+                    flush=True,
+                )
+                resume = True
+                args.no_resume = False
+        except Exception:
+            pass
+    if resume:
         try:
             loaded = LipCTC.load_checkpoint(out_path, device)
             loaded.train()
@@ -319,7 +333,11 @@ def main(argv: list[str] | None = None) -> int:
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.0)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
+    best_path = out_path.with_name(out_path.stem + ".best" + out_path.suffix)
+    best_related = -1.0
+
     def save(epochs_done: int, loss: float, metrics: dict[str, float] | None = None) -> None:
+        nonlocal best_related
         payload = {
             "state_dict": model.state_dict(),
             "num_classes": model.fc.out_features,
@@ -335,6 +353,11 @@ def main(argv: list[str] | None = None) -> int:
             payload.update(metrics)
         torch.save(payload, out_path)
         print("Saved", out_path, f"epochs={epochs_done}", flush=True)
+        rel = float((metrics or {}).get("card_related") or 0.0)
+        if rel > best_related:
+            best_related = rel
+            torch.save(payload, best_path)
+            print("Saved best", best_path, f"card_related={rel}", flush=True)
 
     last_loss = 0.0
     last_metrics: dict[str, float] = {}
