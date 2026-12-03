@@ -20,7 +20,8 @@
   - output: `{"status":"ok","audio":false,"onnx_model":true,"user_checkpoint":true,"vsr_adapter":true,"vsr_adapter_live":true,"live_engine":"onnx_vsr_adapter","face_landmarker":true,"face_landmarker_error":null,"window_frames":150,"stride_frames":15}`
   - launchctl `silentspeech.local` pid 23425 on 8765
   - command: `git ls-files data/user models` → README/.gitkeep only
+  - SHA: `366e9ce29a40b3db912a879811ea452cf3e5f645` (404andrewtaylor, origin/main)
 - Open items:
   - Mouth crop is our MediaPipe lower-face 96×96, not Auto-AVSR's BlazeFace similarity-aligned patch. Domain gap vs voiced LRS3 TED. WER is still high.
   - Adapter is held-in LoRA on 243 user clips, not a full Conformer fine-tune.
-- Next command: none (push this commit)
+- Next command: none
