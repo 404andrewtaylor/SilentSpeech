@@ -112,7 +112,7 @@ def related_to_label(gold: str, pred: str) -> bool:
         return False
     if g == p:
         return True
-    gw = [w for w in g.split() if len(w) >= 3]
+    gw = list(dict.fromkeys(w for w in g.split() if len(w) >= 3))
     pw = set(w for w in p.split() if len(w) >= 3)
     if gw:
         hits = sum(1 for w in gw if w in pw)
