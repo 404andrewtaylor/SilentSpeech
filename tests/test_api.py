@@ -22,6 +22,8 @@ def test_health_and_calibration():
     assert r.status_code == 200
     data = r.json()
     assert data["audio"] is False
+    assert data["window_frames"] == 75
+    assert data["stride_frames"] == 15
     r2 = client.get("/api/calibration")
     assert r2.status_code == 200
     r3 = client.post(

@@ -26,6 +26,37 @@ def test_collate_and_forward(tmp_path: Path):
     assert torch.isfinite(loss)
 
 
+def test_freeze_encoder_cli_keeps_cnn_weights(tmp_path: Path):
+    for t in ["AB", "CD"]:
+        crops = [np.random.randint(0, 255, (96, 96), dtype=np.uint8) for _ in range(8)]
+        save_recording_sample(tmp_path, t, crops)
+    src = tmp_path / "src.pt"
+    out = tmp_path / "out.pt"
+    model = LipCTC()
+    before = {k: v.detach().clone() for k, v in model.cnn.state_dict().items()}
+    torch.save({"state_dict": model.state_dict(), "num_classes": model.fc.out_features, "epochs": 0}, src)
+    rc = train_main(
+        [
+            "--data",
+            str(tmp_path),
+            "--epochs",
+            "1",
+            "--out",
+            str(out),
+            "--resume-from",
+            str(src),
+            "--freeze-encoder",
+            "--batch-size",
+            "2",
+            "--no-protect-cards",
+        ]
+    )
+    assert rc == 0
+    loaded = torch.load(out, map_location="cpu", weights_only=False)
+    for k, v in before.items():
+        assert torch.equal(v, loaded["state_dict"][f"cnn.{k}"]), k
+
+
 def test_train_cli_writes_checkpoint(tmp_path: Path):
     for t in ["AB", "CD"]:
         crops = [np.random.randint(0, 255, (96, 96), dtype=np.uint8) for _ in range(8)]
@@ -40,6 +71,18 @@ def test_train_cli_writes_checkpoint(tmp_path: Path):
 def test_lipctc_is_small_enough_to_train():
     n = sum(p.numel() for p in LipCTC().parameters())
     assert n < 5_000_000
+
+
+def test_freeze_encoder_leaves_lstm_trainable():
+    model = LipCTC()
+    model.freeze_encoder()
+    assert all(not p.requires_grad for p in model.cnn.parameters())
+    assert any(p.requires_grad for p in model.lstm.parameters())
+    assert any(p.requires_grad for p in model.fc.parameters())
+    n_train = sum(p.numel() for p in model.trainable_parameters())
+    n_all = sum(p.numel() for p in model.parameters())
+    assert n_train < n_all
+    assert n_train > 0
 
 
 def test_card_set_size_expands():

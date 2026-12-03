@@ -98,6 +98,8 @@ def create_app() -> FastAPI:
             "user_checkpoint": settings.user_checkpoint.is_file(),
             "face_landmarker": vision["ready"],
             "face_landmarker_error": vision["error"],
+            "window_frames": settings.window_frames,
+            "stride_frames": settings.stride_frames,
         }
 
     @app.get("/api/calibration")

@@ -19,8 +19,10 @@ class Settings(BaseSettings):
     mouth_size: int = 96
     crop_size: int = 88
     fps: float = 25.0
-    window_frames: int = 50
-    stride_frames: int = 10
+    # Match viseme-card training clips (3.0s at 25 fps). Live pads/interpolates
+    # shorter buffers up to this length instead of decoding a 50-frame window.
+    window_frames: int = 75
+    stride_frames: int = 15
 
     # MediaPipe Face Mesh outer + inner lip rings. Used to size the lower-face
     # window when they agree with the eye–nose–chin frame; crop position is

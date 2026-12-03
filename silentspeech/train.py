@@ -7,6 +7,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+import numpy as np
 import torch
 import torch.nn.functional as F
 from torch.utils.data import DataLoader, Subset, WeightedRandomSampler
@@ -136,6 +137,109 @@ def decode_sample(model: LipCTC, ds: UserLipDataset, idx: int, device: torch.dev
     return ids_to_text(ids)
 
 
+def decode_raw_frames(
+    model: LipCTC,
+    frames_96: list,
+    device: torch.device,
+    beam_size: int = 0,
+) -> str:
+    from silentspeech.inference.streaming import frames_to_tensor
+
+    vol = frames_to_tensor(frames_96, device)
+    with torch.no_grad():
+        logits = model(vol)
+        logp = F.log_softmax(logits, dim=-1)[0]
+    ids = beam_ctc(logp, beam_size=beam_size) if beam_size and beam_size > 1 else greedy_ctc(logp)
+    return ids_to_text(ids)
+
+
+def eval_live_windows(
+    model: LipCTC,
+    ds: UserLipDataset,
+    device: torch.device,
+    *,
+    window: int,
+    stride: int,
+    max_passages: int = 5,
+    old_window: int = 50,
+) -> dict[str, float]:
+    """Decode full clips and live-style sliding windows (training-length T)."""
+    from silentspeech.inference.streaming import resample_to_length, sliding_window_starts
+
+    model.eval()
+    rows: list[str] = []
+    card_full = card_live = card_old = card_slide = 0
+    card_n = 0
+    slide_n = 0
+    slide_ok = 0
+
+    def _raw(idx: int) -> tuple[list, str]:
+        path, gold = ds.samples[idx]
+        arr = np.load(path)
+        frames = [f.astype(np.uint8) for f in arr]
+        return frames, gold
+
+    indices = list(ds.card_indices) + list(ds.passage_indices[:max_passages])
+    for idx in indices:
+        frames, gold = _raw(idx)
+        is_card = idx in ds.card_indices
+        full = decode_sample(model, ds, idx, device)
+        live = decode_raw_frames(model, resample_to_length(frames, window), device)
+        tail50 = frames[-min(old_window, len(frames)) :]
+        old = decode_raw_frames(model, resample_to_length(tail50, window), device)
+        starts = sliding_window_starts(len(frames), window, stride)
+        slide_preds: list[str] = []
+        slide_hits = 0
+        for s in starts:
+            chunk = frames[s : s + window] if len(frames) > window else frames
+            pred = decode_raw_frames(model, resample_to_length(chunk, window), device)
+            slide_preds.append(pred)
+            hit = related_to_label(gold, pred)
+            slide_n += 1
+            slide_ok += int(hit)
+            slide_hits += int(hit)
+        full_ok = related_to_label(gold, full)
+        live_ok = related_to_label(gold, live)
+        old_ok = related_to_label(gold, old)
+        if is_card:
+            card_n += 1
+            card_full += int(full_ok)
+            card_live += int(live_ok)
+            card_old += int(old_ok)
+            card_slide += int(slide_hits > 0)
+        mark = "OK" if live_ok else "  "
+        gshow = gold if len(gold) <= 48 else gold[:45] + "..."
+        slide_show = slide_preds[:3]
+        rows.append(
+            f"  {mark} gold={gshow!r} full={full!r} live{window}={live!r} "
+            f"old{old_window}->{window}={old!r} slide={slide_show!r} "
+            f"({slide_hits}/{len(starts)} windows)"
+        )
+    print(
+        f"live windows T={window} stride={stride} (old live was T={old_window}):",
+        flush=True,
+    )
+    for line in rows:
+        print(line, flush=True)
+    print(
+        f"  cards full {card_full}/{card_n}  live{window} {card_live}/{card_n}  "
+        f"old{old_window}->{window} {card_old}/{card_n}  "
+        f"any-slide-related {card_slide}/{card_n}  "
+        f"window-hits {slide_ok}/{slide_n}",
+        flush=True,
+    )
+    model.train()
+    return {
+        "card_n": float(card_n),
+        "card_full": float(card_full),
+        "card_live": float(card_live),
+        "card_old_window": float(card_old),
+        "card_slide": float(card_slide),
+        "slide_hits": float(slide_ok),
+        "slide_n": float(slide_n),
+    }
+
+
 def eval_held_in(
     model: LipCTC,
     ds: UserLipDataset,
@@ -250,8 +354,31 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--batch-size", type=int, default=2)
     parser.add_argument("--out", type=Path, default=None)
     parser.add_argument("--eval-only", action="store_true", help="Decode held-in training clips and exit")
+    parser.add_argument(
+        "--eval-windows",
+        action="store_true",
+        help="Also decode live-style sliding windows (training-length T) and exit with --eval-only",
+    )
     parser.add_argument("--beam-size", type=int, default=0, help="Prefix beam width; 0 = greedy")
     parser.add_argument("--no-resume", action="store_true", help="Ignore an existing checkpoint")
+    parser.add_argument("--resume-from", type=Path, default=None, help="Load weights from this checkpoint")
+    parser.add_argument(
+        "--freeze-encoder",
+        action="store_true",
+        help="Freeze the 3D CNN; train LSTM+CTC head only (passage fine-tune)",
+    )
+    parser.add_argument(
+        "--card-weight",
+        type=float,
+        default=None,
+        help="Override viseme-card sampler weight (default 10). Lower to let passages dominate.",
+    )
+    parser.add_argument(
+        "--protect-cards",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Refuse to overwrite the live checkpoint if card_related drops",
+    )
     parser.add_argument(
         "--card-epochs",
         type=int,
@@ -264,6 +391,10 @@ def main(argv: list[str] | None = None) -> int:
     out_path = args.out or settings.user_checkpoint
 
     ds = UserLipDataset(data_dir)
+    if args.card_weight is not None:
+        for i in ds.card_indices:
+            ds.weights[i] = float(args.card_weight)
+        print(f"card sampler weight={args.card_weight}", flush=True)
     skip_counts = Counter(reason for _, reason in ds.skipped)
     print(
         f"trainable {len(ds)} (cards={ds.n_cards} passage={ds.n_passage}) skipped={dict(skip_counts)}",
@@ -294,9 +425,20 @@ def main(argv: list[str] | None = None) -> int:
             print("failed to load", out_path, exc, file=sys.stderr)
             return 2
         eval_held_in(model, ds, device, beam_size=args.beam_size, max_passages=16, print_all_cards=True)
+        if args.eval_windows:
+            eval_live_windows(
+                model,
+                ds,
+                device,
+                window=settings.window_frames,
+                stride=settings.stride_frames,
+                max_passages=5,
+            )
         return 0
 
-    resume = out_path.is_file() and not args.no_resume
+    live_path = settings.user_checkpoint.resolve()
+    resume_src = args.resume_from or (out_path if out_path.is_file() else None)
+    resume = bool(resume_src) and resume_src.is_file() and not args.no_resume
     if out_path.is_file() and args.no_resume:
         try:
             prev = torch.load(out_path, map_location="cpu", weights_only=False)
@@ -307,30 +449,45 @@ def main(argv: list[str] | None = None) -> int:
                     flush=True,
                 )
                 resume = True
+                resume_src = out_path
                 args.no_resume = False
         except Exception:
             pass
-    if resume:
+    protect_min = float(ds.n_cards)
+    if resume and resume_src is not None:
         try:
-            loaded = LipCTC.load_checkpoint(out_path, device)
+            loaded = LipCTC.load_checkpoint(resume_src, device)
             loaded.train()
             model = loaded
-            print("resumed", out_path, flush=True)
+            print("resumed", resume_src, flush=True)
+            try:
+                prev = torch.load(resume_src, map_location="cpu", weights_only=False)
+                protect_min = max(protect_min, float(prev.get("card_related") or 0.0))
+            except Exception:
+                pass
         except Exception as exc:
-            print("not resuming", out_path, f"({exc})", flush=True)
+            print("not resuming", resume_src, f"({exc})", flush=True)
+
+    if args.freeze_encoder:
+        model.freeze_encoder()
+        n_train_params = sum(p.numel() for p in model.trainable_parameters())
+        print(f"froze visual encoder; trainable params {n_train_params}", flush=True)
 
     card_epochs = 0
-    if ds.n_cards:
+    if ds.n_cards and not args.freeze_encoder:
         if args.card_epochs >= 0:
             card_epochs = min(args.epochs, args.card_epochs)
         else:
             card_epochs = min(args.epochs, max(40, (args.epochs * 3) // 4))
+    elif args.card_epochs >= 0:
+        card_epochs = min(args.epochs, args.card_epochs)
     print(f"curriculum card-only epochs={card_epochs} expanding 4-8-16-all then mixed lr={args.lr}", flush=True)
     mixed_loader = _make_loader(ds, args.batch_size, card_only=False)
     if ds.n_cards and ds.n_passage:
         print("sampler weighted (upsample 3-word cards vs passage)", flush=True)
 
-    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.0)
+    opt_params = model.trainable_parameters() if args.freeze_encoder else list(model.parameters())
+    optimizer = torch.optim.AdamW(opt_params, lr=args.lr, weight_decay=0.0)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     best_path = out_path.with_name(out_path.stem + ".best" + out_path.suffix)
@@ -338,6 +495,14 @@ def main(argv: list[str] | None = None) -> int:
 
     def save(epochs_done: int, loss: float, metrics: dict[str, float] | None = None) -> None:
         nonlocal best_related
+        rel = float((metrics or {}).get("card_related") or 0.0)
+        writing_live = out_path.resolve() == live_path
+        if args.protect_cards and writing_live and rel < protect_min:
+            print(
+                f"protect-cards: not writing live {out_path} (card_related={rel} < {protect_min})",
+                flush=True,
+            )
+            return
         payload = {
             "state_dict": model.state_dict(),
             "num_classes": model.fc.out_features,
@@ -348,12 +513,12 @@ def main(argv: list[str] | None = None) -> int:
             "n_trainable": len(ds),
             "n_cards": ds.n_cards,
             "n_passage": ds.n_passage,
+            "freeze_encoder": bool(args.freeze_encoder),
         }
         if metrics:
             payload.update(metrics)
         torch.save(payload, out_path)
         print("Saved", out_path, f"epochs={epochs_done}", flush=True)
-        rel = float((metrics or {}).get("card_related") or 0.0)
         if rel > best_related:
             best_related = rel
             torch.save(payload, best_path)
@@ -376,7 +541,10 @@ def main(argv: list[str] | None = None) -> int:
         else:
             loader = mixed_loader
             phase = "mixed"
-        lr_now = args.lr if card_only else args.lr / 3.0
+        if args.freeze_encoder:
+            lr_now = args.lr
+        else:
+            lr_now = args.lr if card_only else args.lr / 3.0
         for group in optimizer.param_groups:
             group["lr"] = lr_now
         last_loss = train_epoch(model, loader, optimizer, device)

@@ -12,6 +12,67 @@ from silentspeech.models.lip_ctc import LipCTC, ids_to_text
 from silentspeech.vision.roi import center_crop_88, normalize_avsr
 
 
+def min_decode_frames(window_frames: int) -> int:
+    """Need this many buffered frames before interpolating up to `window_frames`."""
+    if window_frames <= 8:
+        return window_frames
+    return max(8, window_frames // 3)
+
+
+def resample_to_length(frames: list[np.ndarray], target: int) -> list[np.ndarray]:
+    """Return exactly `target` frames. Shorter clips are linearly interpolated in time.
+
+    Longer clips keep the trailing `target` frames (live sliding window). Callers that
+    want a specific slice should cut first, then resample.
+    """
+    n = len(frames)
+    if n == 0:
+        raise ValueError("resample_to_length needs at least one frame")
+    if target <= 0:
+        raise ValueError("target must be positive")
+    if n == target:
+        return list(frames)
+    if n > target:
+        return list(frames)[-target:]
+    idx = np.linspace(0.0, n - 1, target)
+    out: list[np.ndarray] = []
+    for t in idx:
+        i0 = int(np.floor(t))
+        i1 = min(i0 + 1, n - 1)
+        a = float(t - i0)
+        if a <= 0.0 or i0 == i1:
+            out.append(np.asarray(frames[i0]))
+            continue
+        f0 = frames[i0].astype(np.float32)
+        f1 = frames[i1].astype(np.float32)
+        mix = (1.0 - a) * f0 + a * f1
+        src_dtype = frames[i0].dtype
+        if np.issubdtype(src_dtype, np.integer):
+            out.append(np.clip(np.rint(mix), 0, 255).astype(src_dtype))
+        else:
+            out.append(mix.astype(src_dtype, copy=False))
+    return out
+
+
+def sliding_window_starts(n_frames: int, window: int, stride: int) -> list[int]:
+    if n_frames <= 0 or window <= 0:
+        return []
+    if n_frames <= window:
+        return [0]
+    stride = max(1, stride)
+    starts = list(range(0, n_frames - window + 1, stride))
+    last = n_frames - window
+    if starts[-1] != last:
+        starts.append(last)
+    return starts
+
+
+def frames_to_tensor(frames: list[np.ndarray], device: torch.device) -> torch.Tensor:
+    crops = [normalize_avsr(center_crop_88(f)) for f in frames]
+    arr = np.stack(crops, axis=0)
+    return torch.from_numpy(arr).float().unsqueeze(0).unsqueeze(0).to(device)
+
+
 class StreamingDecoder:
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
@@ -23,6 +84,8 @@ class StreamingDecoder:
         self._load_user_model()
         self.last_text = ""
         self.last_confidence = 0.0
+        self._did_decode = False
+        self._frames_since_decode = 0
 
     def _load_user_model(self) -> None:
         p = self.settings.user_checkpoint
@@ -41,21 +104,38 @@ class StreamingDecoder:
         if mouth_96.shape != (96, 96):
             return
         self.buffer.append(mouth_96.copy())
+        self._frames_since_decode += 1
+
+    def _window_frames(self) -> list[np.ndarray] | None:
+        window = self.settings.window_frames
+        min_n = min_decode_frames(window)
+        n = len(self.buffer)
+        if n < min_n:
+            return None
+        raw = list(self.buffer)
+        if n >= window:
+            return raw[-window:]
+        return resample_to_length(raw, window)
 
     def decode_step(self) -> tuple[str, float, bool]:
         """Returns (text, confidence, is_final)."""
-        if len(self.buffer) < self.settings.window_frames:
+        frames = self._window_frames()
+        if frames is None:
             return "", 0.0, False
-        frames = list(self.buffer)[-self.settings.window_frames :]
+        stride = max(1, self.settings.stride_frames)
+        if self._did_decode and self._frames_since_decode < stride:
+            return self.last_text, self.last_confidence, False
         # Personal fine-tune beats the generic ONNX weights when a checkpoint loaded.
         if self.onnx.available and not self._user_loaded:
             vid = self.onnx.encode_window(frames)
             text, conf = self.onnx.infer(vid)
             self.last_text = text
             self.last_confidence = conf
+            self._did_decode = True
+            self._frames_since_decode = 0
             return text, conf, False
         # PyTorch CTC — honest low-confidence until fine-tuned
-        tensor = self._frames_to_torch(frames)
+        tensor = frames_to_tensor(frames, self._device)
         with torch.no_grad():
             logits = self._torch_model(tensor)
             log_probs = torch.log_softmax(logits, dim=-1)[0].cpu().numpy()
@@ -68,13 +148,12 @@ class StreamingDecoder:
                 text = ""  # suppress guessy output without training
         self.last_text = text
         self.last_confidence = conf
+        self._did_decode = True
+        self._frames_since_decode = 0
         return text, conf, False
 
     def _frames_to_torch(self, frames: list[np.ndarray]) -> torch.Tensor:
-        crops = [normalize_avsr(center_crop_88(f)) for f in frames]
-        arr = np.stack(crops, axis=0)  # T, H, W
-        vol = torch.from_numpy(arr).float().unsqueeze(0).unsqueeze(0)
-        return vol.to(self._device)
+        return frames_to_tensor(frames, self._device)
 
     @staticmethod
     def _ids_to_text(ids: list[int]) -> str:
@@ -84,3 +163,5 @@ class StreamingDecoder:
         self.buffer.clear()
         self.last_text = ""
         self.last_confidence = 0.0
+        self._did_decode = False
+        self._frames_since_decode = 0

@@ -68,6 +68,14 @@ class LipCTC(nn.Module):
         self.fc = nn.Linear(LSTM_HIDDEN * 2, num_classes)
         self._init_ctc_head()
 
+    def freeze_encoder(self) -> None:
+        """Stop gradients in the 3D CNN; train LSTM+CTC head only."""
+        for p in self.cnn.parameters():
+            p.requires_grad = False
+
+    def trainable_parameters(self):
+        return [p for p in self.parameters() if p.requires_grad]
+
     def _init_ctc_head(self) -> None:
         nn.init.xavier_uniform_(self.fc.weight)
         nn.init.constant_(self.fc.bias, 0.0)
