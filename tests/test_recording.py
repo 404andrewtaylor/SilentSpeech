@@ -56,6 +56,8 @@ def test_visemes_api_attaches_scaled_durations():
 
 def test_frontend_video_only_and_scaled_capture():
     js = APP_JS.read_text()
+    css = (ROOT / "silentspeech" / "static" / "styles.css").read_text()
+    html = (ROOT / "silentspeech" / "static" / "index.html").read_text()
     assert "audio: false" in js
     assert "audio: true" not in js
     assert "getUserMedia" in js
@@ -63,6 +65,10 @@ def test_frontend_video_only_and_scaled_capture():
     assert "captureDurationSec" in js
     assert "setTimeout(r, 4000)" not in js
     assert "microphone" not in js.lower() or "no microphone" in js.lower()
+    assert "scaleX(-1)" in css
+    assert "record-face-status" in html
+    assert "Face detector not loaded" in js
+    assert "Face not visible — look at the camera" not in js
 
 
 def test_list_recording_index(tmp_path: Path):

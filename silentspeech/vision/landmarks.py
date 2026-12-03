@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -9,6 +11,11 @@ import numpy as np
 from silentspeech.config import Settings, get_settings
 from silentspeech.vision.roi import MouthRoi, crop_mouth_gray, mouth_bbox_from_landmarks
 
+log = logging.getLogger(__name__)
+
+# Mouth crop usability (face_in_frame does not use this).
+MIN_MOUTH_SIDE_PX = 8
+
 
 @dataclass
 class LandmarkFrame:
@@ -17,6 +24,15 @@ class LandmarkFrame:
     stability: float
     face_in_frame: bool
     lighting_score: float
+    detector_ready: bool = True
+    detector_error: str | None = None
+    mouth_ok: bool = False
+
+
+def mouth_ok_from_roi(roi: MouthRoi | None, min_side: int = MIN_MOUTH_SIDE_PX) -> bool:
+    if roi is None:
+        return False
+    return roi.width >= min_side and roi.height >= min_side
 
 
 class FaceLandmarkRunner:
@@ -26,25 +42,39 @@ class FaceLandmarkRunner:
         self.settings = settings or get_settings()
         self._landmarker: Any = None
         self._prev_mouth_center: tuple[float, float] | None = None
+        self._init_error: str | None = None
+        self._lock = threading.Lock()
+
+    def status(self) -> dict[str, Any]:
+        try:
+            self._ensure()
+        except Exception as exc:
+            return {"ready": False, "error": str(exc)}
+        return {"ready": self._landmarker is not None, "error": self._init_error}
 
     def _ensure(self) -> None:
         if self._landmarker is not None:
             return
-        import mediapipe as mp
         from mediapipe.tasks import python
         from mediapipe.tasks.python import vision
 
         model_path = Path(self._model_cache_path())
-        if not model_path.is_file():
+        if not model_path.is_file() or model_path.stat().st_size < 100_000:
             self._fetch_model(model_path)
+        if not model_path.is_file() or model_path.stat().st_size < 100_000:
+            raise FileNotFoundError(f"Face Landmarker model missing or too small: {model_path}")
         base_options = python.BaseOptions(model_asset_path=str(model_path))
         options = vision.FaceLandmarkerOptions(
             base_options=base_options,
             output_face_blendshapes=False,
             output_facial_transformation_matrixes=False,
             num_faces=1,
+            min_face_detection_confidence=0.3,
+            min_face_presence_confidence=0.3,
+            min_tracking_confidence=0.3,
         )
         self._landmarker = vision.FaceLandmarker.create_from_options(options)
+        self._init_error = None
 
     @staticmethod
     def _model_cache_path() -> Path:
@@ -67,32 +97,64 @@ class FaceLandmarkRunner:
 
     def process_bgr(self, frame_bgr: np.ndarray) -> LandmarkFrame:
         h, w = frame_bgr.shape[:2]
-        try:
-            self._ensure()
-        except Exception:
-            return LandmarkFrame(None, None, 0.0, False, 0.0)
+        lighting = self._lighting(frame_bgr)
+        with self._lock:
+            try:
+                self._ensure()
+            except Exception as exc:
+                self._init_error = str(exc)
+                log.exception("Face Landmarker failed to load")
+                return LandmarkFrame(
+                    None,
+                    None,
+                    0.0,
+                    False,
+                    lighting,
+                    detector_ready=False,
+                    detector_error=self._init_error,
+                    mouth_ok=False,
+                )
 
-        import cv2
-        import mediapipe as mp
+            import cv2
+            import mediapipe as mp
 
-        rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
-        mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
-        result = self._landmarker.detect(mp_image)
-        if not result.face_landmarks:
-            return LandmarkFrame(None, None, 0.0, False, self._lighting(frame_bgr))
+            rgb = np.ascontiguousarray(cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB))
+            mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+            result = self._landmarker.detect(mp_image)
+            if not result.face_landmarks:
+                return LandmarkFrame(
+                    None,
+                    None,
+                    0.0,
+                    False,
+                    lighting,
+                    detector_ready=True,
+                    detector_error=None,
+                    mouth_ok=False,
+                )
 
-        lm = result.face_landmarks[0]
-        arr = np.array([[p.x * w, p.y * h] for p in lm], dtype=np.float32)
-        roi = mouth_bbox_from_landmarks(
-            arr,
-            self.settings.mouth_indices,
-            w,
-            h,
-            padding=0.35,
-        )
-        stability = self._stability(roi, w, h)
-        face_in = roi is not None and roi.width > 20 and roi.height > 20
-        return LandmarkFrame(arr, roi, stability, face_in, self._lighting(frame_bgr))
+            lm = result.face_landmarks[0]
+            arr = np.array([[p.x * w, p.y * h] for p in lm], dtype=np.float32)
+            roi = mouth_bbox_from_landmarks(
+                arr,
+                self.settings.mouth_indices,
+                w,
+                h,
+                padding=0.35,
+            )
+            stability = self._stability(roi, w, h)
+            mouth_ok = mouth_ok_from_roi(roi)
+            # Face present if MediaPipe returned landmarks — do not require a 20px mouth.
+            return LandmarkFrame(
+                arr,
+                roi,
+                stability,
+                True,
+                lighting,
+                detector_ready=True,
+                detector_error=None,
+                mouth_ok=mouth_ok,
+            )
 
     def mouth_crop(self, frame_bgr: np.ndarray, roi: MouthRoi) -> np.ndarray:
         return crop_mouth_gray(frame_bgr, roi, self.settings.mouth_size)

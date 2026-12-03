@@ -18,6 +18,8 @@ from silentspeech.config import get_settings
 from silentspeech.data.recording import (
     capture_duration_sec,
     list_recording_index,
+    majority_mouth_required,
+    mouth_frames_sufficient,
     save_recording_sample,
 )
 from silentspeech.inference.streaming import StreamingDecoder
@@ -52,11 +54,14 @@ def create_app() -> FastAPI:
 
     @app.get("/health")
     def health() -> dict[str, Any]:
+        vision = landmarks.status()
         return {
             "status": "ok",
             "audio": False,
             "onnx_model": settings.onnx_model.is_file(),
             "user_checkpoint": settings.user_checkpoint.is_file(),
+            "face_landmarker": vision["ready"],
+            "face_landmarker_error": vision["error"],
         }
 
     @app.get("/api/calibration")
@@ -146,6 +151,9 @@ def create_app() -> FastAPI:
             text, conf = "", 0.0
         return {
             "face_in_frame": lf.face_in_frame,
+            "mouth_ok": lf.mouth_ok,
+            "detector_ready": lf.detector_ready,
+            "detector_error": lf.detector_error,
             "lighting_score": lf.lighting_score,
             "stability": lf.stability,
             "mouth_visible": mouth_vis,
@@ -157,28 +165,75 @@ def create_app() -> FastAPI:
     @app.post("/api/recording")
     def save_recording(body: RecordingPayload) -> dict[str, Any]:
         mouths: list[np.ndarray] = []
+        n_decoded = 0
+        detector_error: str | None = None
+        detector_ready = True
         for b64 in body.frames_b64:
             raw = base64.b64decode(b64.split(",")[-1])
             arr = np.frombuffer(raw, dtype=np.uint8)
             frame = cv2.imdecode(arr, cv2.IMREAD_COLOR)
             if frame is None:
                 continue
+            n_decoded += 1
             lf = landmarks.process_bgr(frame)
-            if lf.roi is None:
+            if not lf.detector_ready:
+                detector_ready = False
+                detector_error = lf.detector_error
+            if lf.roi is None or not lf.mouth_ok:
                 continue
             crop = landmarks.mouth_crop(frame, lf.roi)
             if crop.ndim != 2 or crop.shape != (settings.mouth_size, settings.mouth_size):
                 continue
             mouths.append(crop)
         n_in = len(body.frames_b64)
-        min_mouths = max(5, n_in // 4) if n_in else 5
-        if len(mouths) < min_mouths:
+        n_mouths = len(mouths)
+        needed = majority_mouth_required(n_in)
+        if not detector_ready and n_mouths == 0:
+            raise HTTPException(
+                503,
+                {
+                    "code": "detector_unavailable",
+                    "message": detector_error
+                    or "Face detector failed to load — not a camera problem",
+                    "frames_in": n_in,
+                    "decoded": n_decoded,
+                    "mouth_frames": n_mouths,
+                },
+            )
+        if n_decoded == 0:
             raise HTTPException(
                 400,
-                "face missing — look at the camera and retry this same prompt",
+                {
+                    "code": "invalid_frames",
+                    "message": "No camera frames decoded — camera may be off",
+                    "frames_in": n_in,
+                    "decoded": n_decoded,
+                    "mouth_frames": n_mouths,
+                },
+            )
+        if not mouth_frames_sufficient(n_in, n_mouths):
+            raise HTTPException(
+                400,
+                {
+                    "code": "face_missing",
+                    "message": (
+                        f"Almost no usable mouth crop ({n_mouths}/{n_in} frames, "
+                        f"need {needed}). Look at the camera and retry this same prompt."
+                    ),
+                    "frames_in": n_in,
+                    "decoded": n_decoded,
+                    "mouth_frames": n_mouths,
+                    "needed": needed,
+                },
             )
         path = save_recording_sample(settings.data_dir, body.transcript, mouths, body.prompt_id)
-        return {"saved": str(path), "frames": len(mouths), "video_only": True, "audio": False}
+        return {
+            "saved": str(path),
+            "frames": n_mouths,
+            "frames_in": n_in,
+            "video_only": True,
+            "audio": False,
+        }
 
     @app.websocket("/ws/live/{session_id}")
     async def live_ws(websocket: WebSocket, session_id: str) -> None:

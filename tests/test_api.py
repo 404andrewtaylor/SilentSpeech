@@ -46,6 +46,11 @@ def test_frame_route():
     assert r.status_code == 200
     body = r.json()
     assert "text" in body
+    assert "detector_ready" in body
+    assert "mouth_ok" in body
+    assert "face_in_frame" in body
+    assert body["face_in_frame"] is False
+    assert body["mouth_ok"] is False
 
 
 def test_no_audio_in_frontend():
@@ -62,3 +67,137 @@ def test_recording_rejects_blank_frames():
         json={"transcript": "hello", "frames_b64": frames, "prompt_id": "t"},
     )
     assert r.status_code == 400
+    detail = r.json()["detail"]
+    assert detail["code"] == "face_missing"
+    assert detail["mouth_frames"] == 0
+
+
+def test_recording_saves_majority_mouth_frames(monkeypatch, tmp_path):
+    from silentspeech.vision.landmarks import LandmarkFrame
+    from silentspeech.vision.roi import MouthRoi
+
+    class FakeRunner:
+        def __init__(self, settings=None):
+            self.settings = settings
+            self.n = 0
+
+        def process_bgr(self, frame_bgr):
+            self.n += 1
+            # 2 misses out of 10 — must still save
+            if self.n in (3, 8):
+                return LandmarkFrame(None, None, 0.0, False, 0.6, True, None, False)
+            roi = MouthRoi(10, 10, 50, 50, 0.35)
+            return LandmarkFrame(
+                np.zeros((478, 2), np.float32),
+                roi,
+                1.0,
+                True,
+                1.0,
+                True,
+                None,
+                True,
+            )
+
+        def mouth_crop(self, frame_bgr, roi):
+            return np.full((96, 96), 80, dtype=np.uint8)
+
+        def status(self):
+            return {"ready": True, "error": None}
+
+    monkeypatch.setenv("SILENTSPEECH_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("silentspeech.api.app.FaceLandmarkRunner", FakeRunner)
+    client = TestClient(create_app())
+    frames = [_blank_jpeg_b64() for _ in range(10)]
+    r = client.post(
+        "/api/recording",
+        json={"transcript": "hello", "frames_b64": frames, "prompt_id": "t-maj"},
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["frames"] == 8
+    assert body["audio"] is False
+    saved = list(tmp_path.iterdir())
+    assert saved
+
+
+def test_recording_rejects_when_almost_no_mouths(monkeypatch, tmp_path):
+    from silentspeech.vision.landmarks import LandmarkFrame
+    from silentspeech.vision.roi import MouthRoi
+
+    class FakeRunner:
+        def __init__(self, settings=None):
+            self.settings = settings
+            self.n = 0
+
+        def process_bgr(self, frame_bgr):
+            self.n += 1
+            if self.n == 1:
+                roi = MouthRoi(10, 10, 50, 50, 0.35)
+                return LandmarkFrame(
+                    np.zeros((478, 2), np.float32),
+                    roi,
+                    1.0,
+                    True,
+                    1.0,
+                    True,
+                    None,
+                    True,
+                )
+            return LandmarkFrame(None, None, 0.0, False, 0.6, True, None, False)
+
+        def mouth_crop(self, frame_bgr, roi):
+            return np.full((96, 96), 80, dtype=np.uint8)
+
+        def status(self):
+            return {"ready": True, "error": None}
+
+    monkeypatch.setenv("SILENTSPEECH_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("silentspeech.api.app.FaceLandmarkRunner", FakeRunner)
+    client = TestClient(create_app())
+    frames = [_blank_jpeg_b64() for _ in range(10)]
+    r = client.post(
+        "/api/recording",
+        json={"transcript": "hello", "frames_b64": frames, "prompt_id": "t-few"},
+    )
+    assert r.status_code == 400
+    assert r.json()["detail"]["mouth_frames"] == 1
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_recording_detector_failure_is_not_face_missing(monkeypatch, tmp_path):
+    from silentspeech.vision.landmarks import LandmarkFrame
+
+    class FakeRunner:
+        def __init__(self, settings=None):
+            self.settings = settings
+
+        def process_bgr(self, frame_bgr):
+            return LandmarkFrame(
+                None,
+                None,
+                0.0,
+                False,
+                0.6,
+                False,
+                "MediaPipe model missing in test",
+                False,
+            )
+
+        def mouth_crop(self, frame_bgr, roi):
+            return np.zeros((96, 96), dtype=np.uint8)
+
+        def status(self):
+            return {"ready": False, "error": "MediaPipe model missing in test"}
+
+    monkeypatch.setenv("SILENTSPEECH_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("silentspeech.api.app.FaceLandmarkRunner", FakeRunner)
+    client = TestClient(create_app())
+    frames = [_blank_jpeg_b64() for _ in range(8)]
+    r = client.post(
+        "/api/recording",
+        json={"transcript": "hello", "frames_b64": frames, "prompt_id": "t-det"},
+    )
+    assert r.status_code == 503
+    detail = r.json()["detail"]
+    assert detail["code"] == "detector_unavailable"
+    assert "MediaPipe" in detail["message"]

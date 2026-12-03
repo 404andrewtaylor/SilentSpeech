@@ -1,24 +1,19 @@
 # Orchestrate progress
 
 - Status: done
-- Orchestrator: grok 4.6 high
-- Executor: grok 4.6
-- Verifier: grok 4.6
-- Task: Expand Record corpus + studio UI so one sitting is enough for personal CTC fine-tune
+- Orchestrator: (not named)
+- Executor: current
+- Verifier: (not named)
+- Task: Root-cause and fix face-not-visible; mirror preview only; live face-status; pytest; restart server
 - Acceptance commands:
   - `pytest -q`
-  - `curl http://127.0.0.1:8765/health`
-  - `curl http://127.0.0.1:8765/api/visemes` → recording_prompts >= 80 with duration_sec in 3–6
-  - Browser: http://127.0.0.1:8765/?tab=record giant prompt + webcam
+  - Restart `python3 -m silentspeech` on 8765
 - Last evidence:
   - command: `pytest -q`
   - exit code: 0
-  - output (tail): `18 passed, 1 warning in 3.15s`
-  - command: `python3 -m silentspeech` (port 8765)
-  - exit code: running
-  - output (tail): `Uvicorn running on http://127.0.0.1:8765`
-  - health: `{"status":"ok","audio":false,"onnx_model":true,"user_checkpoint":false}`
-  - visemes: 110 prompts, duration_sec 3.0–5.25
-  - browser: Record tab, `0 / 110 captured · 110 remaining`, giant `pop bob mom`, webcam wrap + mouth-crop inset, no mic UI
-- Open items: none for this recording-UI task
-- Next command: user records at http://127.0.0.1:8765/?tab=record
+  - output (tail): 26 passed, 1 warning in 3.04s
+  - health: `face_landmarker: true`
+  - server: Uvicorn running on http://127.0.0.1:8765
+  - preview CSS: `matrix(-1, 0, 0, 1, 0, 0)` (scaleX -1)
+- Open items: none
+- Next command: none

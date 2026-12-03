@@ -36,7 +36,14 @@ header .tagline { opacity: 0.8; }
   max-width: 640px;
 }
 .video-wrap.small { max-width: 200px; aspect-ratio: 1; }
-video, #mouth-crop { width: 100%; height: 100%; object-fit: cover; display: block; }
+video, #mouth-crop, #record-mouth-crop { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* Selfie preview only — JPEG frames sent to the backend stay native camera space. */
+.video-wrap video,
+.video-wrap canvas.overlay,
+.record-mouth img,
+#mouth-crop {
+  transform: scaleX(-1);
+}
 .overlay { position: absolute; inset: 0; pointer-events: none; }
 .row { display: flex; gap: 1rem; flex-wrap: wrap; }
 .transcript {
@@ -90,12 +97,27 @@ video, #mouth-crop { width: 100%; height: 100%; object-fit: cover; display: bloc
   border-radius: 8px;
   background: #000;
 }
-.record-face-warn {
-  color: var(--warn);
+.face-status {
   font-weight: 700;
   min-height: 1.4rem;
   margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
 }
+.face-status .face-dot {
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 50%;
+  background: #6b7785;
+  flex-shrink: 0;
+}
+.face-status.ok { color: var(--ok); }
+.face-status.ok .face-dot { background: var(--ok); }
+.face-status.warn { color: var(--warn); }
+.face-status.warn .face-dot { background: var(--warn); }
+.face-status.err { color: #ff6b6b; }
+.face-status.err .face-dot { background: #ff6b6b; }
 .record-complete {
   font-size: 2rem;
   font-weight: 800;

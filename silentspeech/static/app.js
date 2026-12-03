@@ -35,11 +35,46 @@ async function getCamera(videoEl) {
 }
 
 function captureFrame(videoEl) {
+  const w = videoEl.videoWidth;
+  const h = videoEl.videoHeight;
+  if (!w || !h) return null;
   const c = document.createElement("canvas");
-  c.width = videoEl.videoWidth || 640;
-  c.height = videoEl.videoHeight || 480;
+  c.width = w;
+  c.height = h;
   c.getContext("2d").drawImage(videoEl, 0, 0);
   return c.toDataURL("image/jpeg", 0.85);
+}
+
+function setFaceStatus(kind, text) {
+  const el = document.getElementById("record-face-status");
+  const label = document.getElementById("record-face-status-text");
+  if (!el || !label) return;
+  el.classList.remove("ok", "warn", "err");
+  if (kind) el.classList.add(kind);
+  label.textContent = text;
+}
+
+function faceStatusFromFrame(data) {
+  if (!data) {
+    setFaceStatus("warn", "Waiting for camera frame…");
+    return;
+  }
+  if (data.detector_ready === false) {
+    setFaceStatus(
+      "err",
+      "Face detector not loaded — " + (data.detector_error || "MediaPipe model missing")
+    );
+    return;
+  }
+  if (data.face_in_frame && data.mouth_ok) {
+    setFaceStatus("ok", "Face visible");
+    return;
+  }
+  if (data.face_in_frame && !data.mouth_ok) {
+    setFaceStatus("warn", "Face found, mouth crop failed — move closer / center your mouth");
+    return;
+  }
+  setFaceStatus("warn", "No face detected — look at the camera");
 }
 
 function persistDone() {
@@ -177,6 +212,7 @@ async function startCalLoop() {
   if (calTimer) return;
   calTimer = setInterval(async () => {
     const b64 = captureFrame(video);
+    if (!b64) return;
     const res = await fetch(`${API}/api/frame`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -189,10 +225,22 @@ async function startCalLoop() {
 
 async function startRecordPreview() {
   const video = document.getElementById("cam-rec");
-  const warn = document.getElementById("record-face-warn");
+  try {
+    const health = await fetch(`${API}/health`).then((r) => r.json());
+    if (health && health.face_landmarker === false) {
+      setFaceStatus(
+        "err",
+        "Face detector not loaded — " +
+          (health.face_landmarker_error || "MediaPipe model missing")
+      );
+    }
+  } catch (_) {
+    /* health is optional; frame loop reports detector errors */
+  }
   try {
     await getCamera(video);
   } catch (_) {
+    setFaceStatus("err", "Camera off — allow video (no microphone)");
     document.getElementById("record-status").textContent =
       "Camera blocked — allow video (no microphone).";
     return;
@@ -202,15 +250,17 @@ async function startRecordPreview() {
     if (!document.getElementById("panel-record").classList.contains("active")) return;
     if (recordBusy) return;
     const b64 = captureFrame(video);
+    if (!b64) {
+      setFaceStatus("warn", "Waiting for camera frame…");
+      return;
+    }
     const res = await fetch(`${API}/api/frame`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ image_b64: b64, session_id: "record-preview" }),
     });
     const data = await res.json();
-    warn.textContent = data.face_in_frame
-      ? ""
-      : "Face not visible — look at the camera";
+    faceStatusFromFrame(data);
     if (data.mouth_crop_b64) {
       document.getElementById("record-mouth-crop").src =
         `data:image/jpeg;base64,${data.mouth_crop_b64}`;
@@ -220,12 +270,16 @@ async function startRecordPreview() {
 
 document.getElementById("btn-save-cal").onclick = async () => {
   const video = document.getElementById("cam-cal");
-  const b64 = captureFrame(video);
-  const res = await fetch(`${API}/api/frame`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ image_b64: b64, session_id: "calibrate" }),
-  });
+    const b64 = captureFrame(video);
+    if (!b64) {
+      document.getElementById("cal-status").textContent = "Camera off — no frame yet.";
+      return;
+    }
+    const res = await fetch(`${API}/api/frame`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ image_b64: b64, session_id: "calibrate" }),
+    });
   const m = await res.json();
   const body = {
     lighting: m.lighting_score,
@@ -252,6 +306,7 @@ document.getElementById("btn-live-start").onclick = async () => {
   if (liveTimer) clearInterval(liveTimer);
   liveTimer = setInterval(async () => {
     const b64 = captureFrame(video);
+    if (!b64) return;
     const res = await fetch(`${API}/api/frame`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -323,7 +378,7 @@ document.getElementById("btn-record-start").onclick = async () => {
     clearInterval(recordCapture);
     recordCapture = setInterval(() => {
       const b64 = captureFrame(video);
-      recordFrames.push(b64);
+      if (b64) recordFrames.push(b64);
     }, 40);
     await new Promise((r) => setTimeout(r, Math.round(dur * 1000)));
     clearInterval(recordCapture);
@@ -339,8 +394,12 @@ document.getElementById("btn-record-start").onclick = async () => {
     });
     const out = await res.json().catch(() => ({}));
     if (!res.ok) {
-      const detail = out.detail || "Save failed";
-      status.textContent = `Face missing — retry this same prompt. (${detail})`;
+      const detail = out.detail;
+      const msg =
+        typeof detail === "string"
+          ? detail
+          : (detail && detail.message) || "Save failed";
+      status.textContent = `Retry this same prompt. ${msg}`;
       cd.textContent = "";
       return;
     }

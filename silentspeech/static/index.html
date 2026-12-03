@@ -21,7 +21,10 @@
     <p id="record-progress" class="record-progress">Loading prompts…</p>
     <p class="hint record-hint">Silently mouth the words on screen. Video only — this page never asks for a microphone. Space or Enter starts the countdown.</p>
     <div id="record-prompt" class="prompt record-prompt-giant"></div>
-    <p id="record-face-warn" class="record-face-warn" aria-live="polite"></p>
+    <p id="record-face-status" class="face-status" aria-live="polite">
+      <span class="face-dot" aria-hidden="true"></span>
+      <span id="record-face-status-text">Checking camera…</span>
+    </p>
     <div id="record-countdown" class="record-countdown" aria-live="polite"></div>
     <div class="record-stage">
       <div class="video-wrap record-cam">

@@ -11,6 +11,18 @@ CAPTURE_MIN_SEC = 3.0
 CAPTURE_MAX_SEC = 6.0
 CAPTURE_PAD_SEC = 1.2
 CAPTURE_SEC_PER_WORD = 0.45
+MIN_MOUTH_FRAMES = 5
+
+
+def majority_mouth_required(n_in: int, min_abs: int = MIN_MOUTH_FRAMES) -> int:
+    """Need a majority of submitted frames (and at least min_abs) with a mouth crop."""
+    if n_in <= 0:
+        return min_abs
+    return max(min_abs, (n_in + 1) // 2)
+
+
+def mouth_frames_sufficient(n_in: int, n_mouths: int, min_abs: int = MIN_MOUTH_FRAMES) -> bool:
+    return n_mouths >= majority_mouth_required(n_in, min_abs)
 
 
 def capture_duration_sec(
