@@ -8,22 +8,22 @@ import torch
 from silentspeech.config import Settings, get_settings
 from silentspeech.inference.decoder import greedy_ctc
 from silentspeech.inference.onnx_vsr import OnnxVsrEngine
+from silentspeech.inference.vsr_adapter import adapter_use_live, load_adapter
 from silentspeech.models.lip_ctc import LipCTC, ids_to_text
 from silentspeech.vision.roi import center_crop_88, normalize_avsr
 
 
 def min_decode_frames(window_frames: int) -> int:
-    """Need this many buffered frames before interpolating up to `window_frames`."""
+    """Need this many buffered frames before a native-T decode."""
     if window_frames <= 8:
         return window_frames
-    return max(8, window_frames // 3)
+    return max(8, min(25, window_frames // 3))
 
 
 def resample_to_length(frames: list[np.ndarray], target: int) -> list[np.ndarray]:
     """Return exactly `target` frames. Shorter clips are linearly interpolated in time.
 
-    Longer clips keep the trailing `target` frames (live sliding window). Callers that
-    want a specific slice should cut first, then resample.
+    Live VSR does not use this (native T). Kept for eval comparisons.
     """
     n = len(frames)
     if n == 0:
@@ -76,16 +76,43 @@ def frames_to_tensor(frames: list[np.ndarray], device: torch.device) -> torch.Te
 class StreamingDecoder:
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
-        self.buffer: deque[np.ndarray] = deque(maxlen=500)
+        cap = max(int(self.settings.window_frames), int(self.settings.max_vsr_frames), 8)
+        self.buffer: deque[np.ndarray] = deque(maxlen=cap)
         self.onnx = OnnxVsrEngine(self.settings)
         self._torch_model: LipCTC | None = None
         self._user_loaded = False
+        self._adapter = None
+        self._adapter_live = False
+        self.live_engine = "none"
         self._device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
-        self._load_user_model()
+        self._select_engine()
         self.last_text = ""
         self.last_confidence = 0.0
         self._did_decode = False
         self._frames_since_decode = 0
+
+    def _select_engine(self) -> None:
+        if self.onnx.available:
+            self.live_engine = "onnx_vsr"
+            self._maybe_load_adapter()
+            if self._adapter_live:
+                self.live_engine = "onnx_vsr_adapter"
+            return
+        self._load_user_model()
+        self.live_engine = "lip_ctc" if self._user_loaded else "lip_ctc_untrained"
+
+    def _maybe_load_adapter(self) -> None:
+        path = self.settings.vsr_adapter
+        if not path.is_file() or not adapter_use_live(path):
+            self._adapter = None
+            self._adapter_live = False
+            return
+        try:
+            self._adapter = load_adapter(path, torch.device("cpu"))
+            self._adapter_live = True
+        except Exception:
+            self._adapter = None
+            self._adapter_live = False
 
     def _load_user_model(self) -> None:
         p = self.settings.user_checkpoint
@@ -113,9 +140,9 @@ class StreamingDecoder:
         if n < min_n:
             return None
         raw = list(self.buffer)
-        if n >= window:
+        if n > window:
             return raw[-window:]
-        return resample_to_length(raw, window)
+        return raw
 
     def decode_step(self) -> tuple[str, float, bool]:
         """Returns (text, confidence, is_final)."""
@@ -125,16 +152,17 @@ class StreamingDecoder:
         stride = max(1, self.settings.stride_frames)
         if self._did_decode and self._frames_since_decode < stride:
             return self.last_text, self.last_confidence, False
-        # Personal fine-tune beats the generic ONNX weights when a checkpoint loaded.
-        if self.onnx.available and not self._user_loaded:
+        if self.onnx.available:
             vid = self.onnx.encode_window(frames)
-            text, conf = self.onnx.infer(vid)
+            adapter = self._adapter if self._adapter_live else None
+            text, conf = self.onnx.infer(vid, adapter=adapter)
             self.last_text = text
             self.last_confidence = conf
             self._did_decode = True
             self._frames_since_decode = 0
             return text, conf, False
-        # PyTorch CTC — honest low-confidence until fine-tuned
+        if self._torch_model is None:
+            self._load_user_model()
         tensor = frames_to_tensor(frames, self._device)
         with torch.no_grad():
             logits = self._torch_model(tensor)
@@ -145,7 +173,7 @@ class StreamingDecoder:
         if not self._user_loaded:
             conf = min(conf, 0.15)
             if text and conf < 0.12:
-                text = ""  # suppress guessy output without training
+                text = ""
         self.last_text = text
         self.last_confidence = conf
         self._did_decode = True

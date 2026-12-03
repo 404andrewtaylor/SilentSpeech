@@ -3,7 +3,7 @@ from pathlib import Path
 
 import numpy as np
 
-from silentspeech.inference.decoder import beam_ctc, decode_avsr_tokens, greedy_ctc
+from silentspeech.inference.decoder import beam_ctc, decode_avsr_tokens, encode_avsr_text, greedy_ctc
 from silentspeech.models.lip_ctc import ids_to_text
 
 
@@ -41,3 +41,13 @@ def test_decode_avsr_tokens_shipped_list_does_not_raise():
     assert isinstance(data, list)
     text = decode_avsr_tokens([10, 20, 30], p)
     assert isinstance(text, str)
+
+
+def test_encode_avsr_text_shipped_vocab():
+    p = Path("models/pretrained/tokens.json")
+    if not p.is_file():
+        return
+    ids = encode_avsr_text("THE MOON", p)
+    assert ids
+    text = decode_avsr_tokens(ids, p)
+    assert "MOON" in text or "THE" in text

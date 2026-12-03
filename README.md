@@ -23,7 +23,14 @@ make download-model
 # or: python3 -m silentspeech.download_model
 ```
 
-Without downloaded weights, live decode uses a **trainable CTC model** (initialized random or your fine-tuned checkpoint). It will not emit fake sentences.
+Live decode uses that **pretrained visual CTC**, not the small GAP-LSTM that overfit 33 viseme cards. Optional last-layer LoRA lives at `models/user/vsr_adapter.pt` and is applied only if it does not hurt sentence decode:
+
+```bash
+python3 -m silentspeech.train_vsr --data data/user
+python3 -m silentspeech.eval_vsr --n 10
+```
+
+Without downloaded weights, live falls back to an untrained CTC head (low confidence, no fake sentences).
 
 ## Run
 
@@ -39,9 +46,9 @@ CLI options: `python3 -m silentspeech --help`
 1. **Calibrate** — face framing, lighting, landmark stability, silent viseme prompts.
 2. **Live read** — preview, mouth crop, streaming partial/final text (start/stop).
 3. **Record** (when ready) — on-screen prompts, video-only samples under `data/user/` (gitignored).
-4. **Fine-tune** — `python3 -m silentspeech.train --data data/user --epochs 20`
+4. **Adapt** — `python3 -m silentspeech.train_vsr --data data/user` (LoRA on frozen Auto-AVSR; pretrained stays live if adaptation hurts)
 
-Checkpoints: `models/user/`
+Checkpoints / adapter: `models/user/` (gitignored)
 
 ## Audio policy
 

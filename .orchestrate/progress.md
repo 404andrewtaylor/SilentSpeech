@@ -4,29 +4,23 @@
 - Orchestrator: grok 4.6 high (parent)
 - Executor: cursor-grok-4.6-high
 - Verifier: executor (not named)
-- Task: Match live window to 75-frame training; one freeze-encoder passage attempt; keep 33/33 cards as live default
+- Task: Live silent lip→text from pretrained VSR, not the 33-card GAP-LSTM
 - Acceptance commands:
-  - `python -m silentspeech.train --eval-only --eval-windows`
-  - `pytest -q`
+  - `python -m silentspeech.eval_vsr --n 10`
   - `curl -sS http://127.0.0.1:8765/health`
+  - `pytest -q`
   - `git ls-files data/user models`
 - Last evidence:
-  - live window **before** `window_frames=50` `stride_frames=10` (stride unused); **after** `75` / `15` with time-interpolate if buffer < 75
-  - command: `python -m silentspeech.train --eval-only --eval-windows`
-  - exit code: 0
-  - cards full 33/33 exact; live75 33/33; sliding 75-frame window 33/33 related
-  - old 50→75 interpolate: **2/33** related (the previous live mismatch)
-  - 5 passages still unrelated, e.g. moon/pool → `S TH T T O O ROE`; walking/water → `S TI E E E VAS`
-  - freeze-encoder resume from `checkpoint.cards.pt`, LSTM+CTC only, card_weight=6, lr=1e-4, 5 mixed epochs to `checkpoint.passage.pt` (not promoted)
-  - after freeze: cards still 33/33 related but cer 0.00→0.02; passages **0/210**
-  - earlier 5e-4 freeze crashed ~epoch 4 at card_related=32; not written to live
-  - command: `pytest -q` → 64 passed
+  - ONNX `lipread_ctc.int8.onnx` is real Auto-AVSR visual CTC (`LRS3_V_WER19.1` encoder+CTC int8): input `[1,1,T,88,88]`, output `[T,5049]`. Preprocess 96→88 center crop + (x-0.421)/0.165 is correct.
+  - Frozen ONNX on 10 user passages: **5/10** related (strict). Several more are English about the prompt (judge/chose, wind/waves). Not 0/10, not TH.
+  - Walking clip: gold `We were walking where the water was wild and white.` pred `WE WERE WALKING WHEN THE WATER WAS WILD AND WHITE`
+  - LoRA last-layer on frozen ONNX log-probs, 6 epochs, 243 clips: held-in **9/12** vs pretrained **7/12**; same 10-passage table **7/10**. Sidecar `use_live=true`. Live engine `onnx_vsr_adapter`.
+  - command: `pytest -q` → 71 passed
   - command: `curl -sS http://127.0.0.1:8765/health`
-  - output: `{"status":"ok","audio":false,"onnx_model":true,"user_checkpoint":true,"face_landmarker":true,"face_landmarker_error":null,"window_frames":75,"stride_frames":15}`
-  - launchctl `silentspeech.local` running pid 71970 on 8765
-  - StreamingDecoder user_loaded True n_params 3036989 window 75
+  - output: `{"status":"ok","audio":false,"onnx_model":true,"user_checkpoint":true,"vsr_adapter":true,"vsr_adapter_live":true,"live_engine":"onnx_vsr_adapter","face_landmarker":true,"face_landmarker_error":null,"window_frames":150,"stride_frames":15}`
+  - launchctl `silentspeech.local` pid 23425 on 8765
   - command: `git ls-files data/user models` → README/.gitkeep only
-  - SHA: `c59052fa15e59494a569b63d67adcfda49d717bd` plus this progress commit
 - Open items:
-  - 210 passage sentences (one take each) do not decode as the prompt. Not SOTA. Live default remains the 33/33 viseme-card checkpoint (`models/user/checkpoint.pt`). Try Live on short 3-word phrases, not full sentences.
-- Next command: none
+  - Mouth crop is our MediaPipe lower-face 96×96, not Auto-AVSR's BlazeFace similarity-aligned patch. Domain gap vs voiced LRS3 TED. WER is still high.
+  - Adapter is held-in LoRA on 243 user clips, not a full Conformer fine-tune.
+- Next command: none (push this commit)

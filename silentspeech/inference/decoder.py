@@ -75,27 +75,62 @@ def decode_log_probs(log_probs, blank: int = 0, beam_size: int = 0) -> list[int]
     return greedy_ctc(log_probs, blank=blank)
 
 
-def decode_avsr_tokens(token_ids: list[int], tokens_path: Path) -> str:
+def load_avsr_pieces(tokens_path: Path) -> list[str]:
     data = json.loads(tokens_path.read_text())
-    # Shipped Auto-AVSR tokens.json is a JSON list, not {pieces: ...}.
     if isinstance(data, list):
-        pieces = data
-    elif isinstance(data, dict):
+        return [str(x) for x in data]
+    if isinstance(data, dict):
         pieces = data.get("pieces") or data.get("vocab") or []
-    else:
-        pieces = []
-    # HF tokens.json from auto-avsr repo: list of strings, blank at 0, unk at end
-    out = []
+        return [str(x) for x in pieces]
+    return []
+
+
+def decode_avsr_tokens(token_ids: list[int], tokens_path: Path) -> str:
+    pieces = load_avsr_pieces(tokens_path)
+    out: list[str] = []
     spm_end = len(pieces) - 1
     for tid in token_ids:
         if tid <= 0 or tid >= spm_end:
             continue
         piece = pieces[tid] if tid < len(pieces) else ""
+        if not piece or piece.startswith("<"):
+            continue
         if piece.startswith("▁"):
             if out:
                 out.append(" ")
             out.append(piece[1:])
         else:
             out.append(piece)
-    text = "".join(out).strip()
-    return text
+    return "".join(out).strip()
+
+
+def encode_avsr_text(text: str, tokens_path: Path) -> list[int]:
+    """Greedy longest-match SentencePiece-style encode (no .model file)."""
+    pieces = load_avsr_pieces(tokens_path)
+    by_len: dict[int, dict[str, int]] = {}
+    max_len = 0
+    for i, p in enumerate(pieces):
+        if not p or p.startswith("<"):
+            continue
+        by_len.setdefault(len(p), {})[p] = i
+        if len(p) > max_len:
+            max_len = len(p)
+    cleaned = "".join(ch if ch.isalnum() or ch in " '" else " " for ch in text.upper())
+    words = [w for w in cleaned.split() if w]
+    ids: list[int] = []
+    for word in words:
+        remaining = "▁" + word
+        while remaining:
+            matched = None
+            for n in range(min(max_len, len(remaining)), 0, -1):
+                chunk = remaining[:n]
+                idx = by_len.get(n, {}).get(chunk)
+                if idx is not None:
+                    matched = idx
+                    remaining = remaining[n:]
+                    break
+            if matched is None:
+                remaining = remaining[1:]
+                continue
+            ids.append(matched)
+    return ids

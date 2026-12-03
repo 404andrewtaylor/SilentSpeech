@@ -13,16 +13,18 @@ class Settings(BaseSettings):
     onnx_model: Path = Path("models/pretrained/lipread_ctc.int8.onnx")
     tokens_json: Path = Path("models/pretrained/tokens.json")
     user_checkpoint: Path = Path("models/user/checkpoint.pt")
+    vsr_adapter: Path = Path("models/user/vsr_adapter.pt")
     data_dir: Path = Path("data/user")
     calibration_path: Path = Path("data/calibration/profile.json")
 
     mouth_size: int = 96
     crop_size: int = 88
     fps: float = 25.0
-    # Match viseme-card training clips (3.0s at 25 fps). Live pads/interpolates
-    # shorter buffers up to this length instead of decoding a 50-frame window.
-    window_frames: int = 75
+    # Auto-AVSR visual CTC is variable-T (max 500). Live uses a trailing native
+    # window (~6s), not the 75-frame viseme-card interpolator.
+    window_frames: int = 150
     stride_frames: int = 15
+    max_vsr_frames: int = 500
 
     # MediaPipe Face Mesh outer + inner lip rings. Used to size the lower-face
     # window when they agree with the eye–nose–chin frame; crop position is

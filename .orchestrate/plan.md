@@ -6,48 +6,36 @@ Verifier: executor runs acceptance in this session
 
 ## Change
 
-Held-in training-clip decode was empty (cards) or `TH` (passages). That is a train/decode bug, not “small data.”
+Live was a ~3M GAP-LSTM that memorized 33 viseme cards (`models/user/checkpoint.pt`). That is not the product.
 
-### Diagnosed root cause (evidence)
-
-- Vocab/blank/greedy mapping is correct (blank=0, `VOCAB[k-1]`). Not tokens.json, not ONNX, not SPM vs char.
-- Previous LipCTC LSTM input was `96*22*22=46464` → **97.6M params** (97.3M LSTM).
-- 20 epochs at 1e-4: loss 3.03→2.85. Checkpoint decode: **98.2% frames argmax blank**.
-- Cards T=75: all blank → `''`. Passages: frames 0–1 emit T then H, rest blank → `TH`.
-- Shuffled-frame passage still decoded `TH` — sequence-length prior, not visemes.
-- Sampler **downweighted** the short 3-word cards CTC needs as curriculum.
+`models/pretrained/lipread_ctc.int8.onnx` **is** real Auto-AVSR visual CTC (`LRS3_V_WER19.1` encoder+CTC, int8): input `[1,1,T,88,88]`, output `[T,5049]` SPM log-probs. Full-clip greedy decode on 10 user passages already yields recognizable English (not 0/10, not only `TH`). Live ignored it whenever the card checkpoint existed.
 
 ### Fix
 
-1. Spatial GAP to 128-d per frame, GroupNorm (batch 2–4), blank bias −2. ~3.0M params.
-2. Upsample cards 10×; first 25% of epochs cards-only.
-3. Default lr 1e-3, AdamW, no weight decay. Retrain from scratch (`--no-resume`).
-4. Held-in greedy decode logged each epoch. `--eval-only` / beam available.
-5. Do not hardcode sentences. Keep `data/user` and checkpoints gitignored.
+1. Live default = pretrained ONNX VSR. Do not load `checkpoint.pt` LipCTC when ONNX is available.
+2. Live window = native T, cap 150 frames (6 s). Do **not** interpolate up to 75 card length.
+3. Optional last-layer LoRA on frozen ONNX log-probs (`models/user/vsr_adapter.pt`). Enable live only if passage related ≥ pretrained; otherwise keep pretrained live.
+4. `python -m silentspeech.eval_vsr` prints gold vs pred for ≥10 passages.
 
 ## Acceptance checks (must run in this session)
 
 ```bash
-git ls-files data/user models
-curl -sS http://127.0.0.1:8765/api/recordings
-python -m silentspeech.train --eval-only
+python -m silentspeech.eval_vsr --n 10
 curl -sS http://127.0.0.1:8765/health
 pytest -q
-git status -sb
+git ls-files data/user models
 git log -1 --format='%H %an %ae %s'
 ```
 
-Pass criteria:
+Pass:
 
-- Majority of 3-word cards (v02–v34) greedy-decode text recognizably related to the prompt
-- Live window matches training (75 frames); 75-frame clips and sliding windows still decode
-- Some passage sentences related, not a universal TH/blank — **if a freeze-encoder/resume attempt fails, keep the 33/33 card checkpoint as live default and document the limit (do not claim SOTA)**
-- `/health` 200 with `user_checkpoint: true` and `audio: false`
-- pytest passes
-- origin/main has the latest code SHA; no `data/user` media or `*.pt` committed
+- ≥10 passage clips: recognizable English related to the prompt on **several** (not 0/10, not only TH)
+- `/health` audio false; live_engine is onnx_vsr (adapter only if it helped)
+- launchctl `silentspeech.local` on 8765 stays up
+- pytest for the new inference path
+- CODE only on origin (404andrewtaylor, no Cursor coauthor, no data/user, no large weights)
 
 ## Re-plan if
 
-- card related rate still < 50% after 50 epochs → raise lr or extend card-only phase
-- MPS OOM → batch size 2
-- live `/health` user_checkpoint false after restart → launchctl cwd/path
+- ONNX is wrong architecture / garbage on passages after correct preprocess → download PyTorch Auto-AVSR (`Amanvir/LRS3_V_WER19.1`) or another published VSR. Do not go back to the 33-card toy.
+- Mac cannot run Conformer/ONNX → write failed command output in progress.md.

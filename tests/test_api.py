@@ -22,8 +22,11 @@ def test_health_and_calibration():
     assert r.status_code == 200
     data = r.json()
     assert data["audio"] is False
-    assert data["window_frames"] == 75
+    assert data["window_frames"] == 150
     assert data["stride_frames"] == 15
+    assert data["live_engine"] in {"onnx_vsr", "onnx_vsr_adapter", "lip_ctc", "lip_ctc_untrained"}
+    if Path("models/pretrained/lipread_ctc.int8.onnx").is_file():
+        assert data["live_engine"].startswith("onnx_vsr")
     r2 = client.get("/api/calibration")
     assert r2.status_code == 200
     r3 = client.post(

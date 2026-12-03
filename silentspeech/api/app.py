@@ -30,6 +30,7 @@ from silentspeech.data.recording import (
     save_recording_sample,
 )
 from silentspeech.inference.streaming import StreamingDecoder
+from silentspeech.inference.vsr_adapter import adapter_use_live
 from silentspeech.vision.landmarks import FaceLandmarkRunner, LandmarkFrame
 from silentspeech.vision.roi import MouthRoi
 
@@ -91,11 +92,22 @@ def create_app() -> FastAPI:
     @app.get("/health")
     def health() -> dict[str, Any]:
         vision = landmarks.status()
+        onnx = settings.onnx_model.is_file()
+        adapter_live = bool(settings.vsr_adapter.is_file() and adapter_use_live(settings.vsr_adapter))
+        if onnx:
+            live_engine = "onnx_vsr_adapter" if adapter_live else "onnx_vsr"
+        elif settings.user_checkpoint.is_file():
+            live_engine = "lip_ctc"
+        else:
+            live_engine = "lip_ctc_untrained"
         return {
             "status": "ok",
             "audio": False,
-            "onnx_model": settings.onnx_model.is_file(),
+            "onnx_model": onnx,
             "user_checkpoint": settings.user_checkpoint.is_file(),
+            "vsr_adapter": settings.vsr_adapter.is_file(),
+            "vsr_adapter_live": adapter_live,
+            "live_engine": live_engine,
             "face_landmarker": vision["ready"],
             "face_landmarker_error": vision["error"],
             "window_frames": settings.window_frames,
