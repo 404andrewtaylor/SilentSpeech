@@ -1,6 +1,6 @@
 # Orchestrate progress
 
-- Status: executing
+- Status: done
 - Orchestrator: grok 4.6 high (parent)
 - Executor: cursor-grok-4.6-high
 - Verifier: executor (not named)
@@ -11,14 +11,17 @@
   - `curl -sS http://127.0.0.1:8765/health`
   - `git ls-files data/user models`
 - Last evidence:
-  - command: decode all 243 clips through previous checkpoint
+  - command: decode previous 97M checkpoint
+  - output: 98.2% blank; cards empty; passages TH; shuffled frames still TH
+  - command: `python -m silentspeech.train --eval-only` (new gap_lstm ckpt)
   - exit code: 0
-  - output (tail): 98.2% argmax blank; cards 0/33 empty; passages emit TH/THE; shuffled frames still TH; 97.6M params (97.3M LSTM on 96*22*22)
-  - command: `pytest -q` (after architecture fix, before retrain)
-  - exit code: 0
-  - output: 56 passed, 1 warning in 14.76s
+  - output (tail): cards related 33/33 (100%) cer=0.01; 32/33 exact (WHY WOULD WE → WHY WOULD GAWE)
+  - command: `curl -sS http://127.0.0.1:8765/health`
+  - output: {"status":"ok","audio":false,"onnx_model":true,"user_checkpoint":true,"face_landmarker":true,"face_landmarker_error":null}
+  - command: StreamingDecoder load
+  - output: user_loaded True n_params 3036989
+  - command: `git ls-files data/user models`
+  - output: README/.gitkeep only
 - Open items:
-  - Retrain LipCTC from scratch on MPS with compact frontend + card curriculum
-  - Confirm majority of v02–v34 cards decode related to labels
-  - Restart silentspeech.local only after new checkpoint
-- Next command: `python -m silentspeech.train --data data/user --epochs 50 --lr 1e-3 --batch-size 4 --no-resume --out models/user/checkpoint.pt`
+  - Passages (210 unique long sentences, one take each) still do not decode as the prompt after a short mixed fine-tune; cards were the CTC curriculum that actually fits
+- Next command: none

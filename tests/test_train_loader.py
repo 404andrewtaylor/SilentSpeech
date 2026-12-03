@@ -69,9 +69,10 @@ def test_overfit_two_short_clips(tmp_path: Path):
     ds = UserLipDataset(tmp_path)
     loader = torch.utils.data.DataLoader(ds, batch_size=2, shuffle=True, collate_fn=collate_ctc)
     device = torch.device("cpu")
+    torch.manual_seed(0)
     model = LipCTC().to(device)
-    opt = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=0.0)
-    for _ in range(40):
+    opt = torch.optim.AdamW(model.parameters(), lr=3e-3, weight_decay=0.0)
+    for _ in range(60):
         train_epoch(model, loader, opt, device)
     model.eval()
     preds = []
