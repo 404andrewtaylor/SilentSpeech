@@ -67,6 +67,8 @@ def test_frontend_video_only_and_scaled_capture():
     assert "microphone" not in js.lower() or "no microphone" in js.lower()
     assert "scaleX(-1)" in css
     assert "record-face-status" in html
+    assert "overlay-rec" in html
+    assert "Mouth locked" in js
     assert "Face detector not loaded" in js
     assert "Face not visible — look at the camera" not in js
     assert "audio: false" in js

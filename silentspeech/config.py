@@ -22,9 +22,12 @@ class Settings(BaseSettings):
     window_frames: int = 50
     stride_frames: int = 10
 
-    # MediaPipe mouth landmark indices (outer lip ring subset)
+    # MediaPipe Face Mesh outer + inner lip rings (not a face-center guess).
     mouth_indices: tuple[int, ...] = (
+        # outer
         61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291, 375, 321, 405, 314, 17, 84, 181, 91, 146,
+        # inner
+        78, 95, 88, 178, 87, 14, 317, 402, 318, 324, 308, 415, 310, 311, 312, 13, 82, 81, 80, 191,
     )
 
 

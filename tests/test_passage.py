@@ -182,6 +182,11 @@ def test_frontend_passage_default_and_live_mouth():
     # Default is continuous passage; classic is opt-in.
     assert "recordMode = \"passage\"" in js or "recordMode = 'passage'" in js
     assert "paintMouthLoop" in js
+    assert "overlay-rec" in html
+    assert "applyRoiFromFrame" in js
+    assert "crop_mode" in js
+    assert "h * 0.52" not in js
+    assert "drawMouthOverlay" in js
     # Live inset must keep drawing even while capture is busy.
     assert "if (recordBusy) return;" in js
     assert js.count("paintMouthLoop") >= 2

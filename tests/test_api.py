@@ -51,6 +51,8 @@ def test_frame_route():
     assert "face_in_frame" in body
     assert body["face_in_frame"] is False
     assert body["mouth_ok"] is False
+    assert body["roi"] is None
+    assert body["crop_mode"] is None
 
 
 def test_no_audio_in_frontend():
@@ -201,3 +203,51 @@ def test_recording_detector_failure_is_not_face_missing(monkeypatch, tmp_path):
     detail = r.json()["detail"]
     assert detail["code"] == "detector_unavailable"
     assert "MediaPipe" in detail["message"]
+
+
+def test_frame_returns_roi_when_decode_explodes(monkeypatch):
+    from silentspeech.vision.landmarks import LandmarkFrame
+    from silentspeech.vision.roi import MouthRoi
+
+    class FakeRunner:
+        def __init__(self, settings=None):
+            self.settings = settings
+
+        def process_bgr(self, frame_bgr):
+            roi = MouthRoi(20, 40, 80, 100, 0.35)
+            return LandmarkFrame(
+                np.zeros((478, 2), np.float32),
+                roi,
+                1.0,
+                True,
+                1.0,
+                True,
+                None,
+                True,
+                "lips",
+            )
+
+        def mouth_crop(self, frame_bgr, roi):
+            return np.full((96, 96), 80, dtype=np.uint8)
+
+        def status(self):
+            return {"ready": True, "error": None}
+
+    monkeypatch.setattr("silentspeech.api.app.FaceLandmarkRunner", FakeRunner)
+
+    def boom(self):
+        raise RuntimeError("tokens.json list exploded")
+
+    monkeypatch.setattr("silentspeech.inference.streaming.StreamingDecoder.decode_step", boom)
+    client = TestClient(create_app())
+    r = client.post(
+        "/api/frame",
+        json={"image_b64": _blank_jpeg_b64(), "session_id": "live-test"},
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["face_in_frame"] is True
+    assert body["mouth_ok"] is True
+    assert body["crop_mode"] == "lips"
+    assert body["roi"] == {"x0": 20, "y0": 40, "x1": 80, "y1": 100}
+    assert body["mouth_crop_b64"]

@@ -41,6 +41,7 @@
     <div class="record-stage">
       <div class="video-wrap record-cam">
         <video id="cam-rec" playsinline muted></video>
+        <canvas id="overlay-rec" class="overlay" aria-hidden="true"></canvas>
         <div class="video-wrap small record-mouth">
           <canvas id="record-mouth-crop" width="96" height="96" aria-label="live mouth crop"></canvas>
         </div>
@@ -75,6 +76,7 @@
     <div class="row">
       <div class="video-wrap">
         <video id="cam-live" playsinline muted></video>
+        <canvas id="overlay-live" class="overlay" aria-hidden="true"></canvas>
       </div>
       <div class="video-wrap small">
         <img id="mouth-crop" alt="mouth crop" />

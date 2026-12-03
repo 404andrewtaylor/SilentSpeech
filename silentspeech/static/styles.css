@@ -45,7 +45,13 @@ video, #mouth-crop, #record-mouth-crop, #cal-mouth-crop { width: 100%; height: 1
 #mouth-crop {
   transform: scaleX(-1);
 }
-.overlay { position: absolute; inset: 0; pointer-events: none; }
+.overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  object-fit: cover;
+}
 .row { display: flex; gap: 1rem; flex-wrap: wrap; }
 .transcript {
   font-size: 1.5rem;
@@ -97,6 +103,7 @@ video, #mouth-crop, #record-mouth-crop, #cal-mouth-crop { width: 100%; height: 1
   border: 2px solid var(--accent);
   border-radius: 8px;
   background: #000;
+  z-index: 2;
 }
 .face-status {
   font-weight: 700;

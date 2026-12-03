@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import uuid
 from pathlib import Path
 from typing import Any
+
+log = logging.getLogger(__name__)
 
 import cv2
 import numpy as np
@@ -27,7 +30,8 @@ from silentspeech.data.recording import (
     save_recording_sample,
 )
 from silentspeech.inference.streaming import StreamingDecoder
-from silentspeech.vision.landmarks import FaceLandmarkRunner
+from silentspeech.vision.landmarks import FaceLandmarkRunner, LandmarkFrame
+from silentspeech.vision.roi import MouthRoi
 
 
 class CalibrationUpdate(BaseModel):
@@ -160,6 +164,30 @@ def create_app() -> FastAPI:
             sessions[session_id].reset()
         return {"status": "reset"}
 
+    def _roi_dict(roi: MouthRoi | None) -> dict[str, int] | None:
+        if roi is None:
+            return None
+        return {"x0": roi.x0, "y0": roi.y0, "x1": roi.x1, "y1": roi.y1}
+
+    def _frame_payload(lf: LandmarkFrame, frame: np.ndarray, mouth_b64: str | None, mouth_vis: float, text: str, conf: float) -> dict[str, Any]:
+        h, w = frame.shape[:2]
+        return {
+            "face_in_frame": lf.face_in_frame,
+            "mouth_ok": lf.mouth_ok,
+            "detector_ready": lf.detector_ready,
+            "detector_error": lf.detector_error,
+            "crop_mode": lf.crop_mode,
+            "roi": _roi_dict(lf.roi),
+            "frame_width": int(w),
+            "frame_height": int(h),
+            "lighting_score": lf.lighting_score,
+            "stability": lf.stability,
+            "mouth_visible": mouth_vis,
+            "mouth_crop_b64": mouth_b64,
+            "text": text,
+            "confidence": conf,
+        }
+
     @app.post("/api/frame")
     def ingest_frame(body: FramePayload) -> dict[str, Any]:
         raw = base64.b64decode(body.image_b64.split(",")[-1])
@@ -170,30 +198,22 @@ def create_app() -> FastAPI:
         lf = landmarks.process_bgr(frame)
         mouth_b64 = None
         mouth_vis = 0.0
+        crop = None
         if lf.roi is not None:
             mouth_vis = mouth_visibility_from_roi(lf.roi.width, lf.roi.height)
             crop = landmarks.mouth_crop(frame, lf.roi)
             _, buf = cv2.imencode(".jpg", crop)
             mouth_b64 = base64.b64encode(buf).decode("ascii")
-        dec = sessions.setdefault(body.session_id, StreamingDecoder(settings))
-        if lf.roi is not None:
-            crop = landmarks.mouth_crop(frame, lf.roi)
-            dec.push_frame(crop)
-            text, conf, _ = dec.decode_step()
-        else:
-            text, conf = "", 0.0
-        return {
-            "face_in_frame": lf.face_in_frame,
-            "mouth_ok": lf.mouth_ok,
-            "detector_ready": lf.detector_ready,
-            "detector_error": lf.detector_error,
-            "lighting_score": lf.lighting_score,
-            "stability": lf.stability,
-            "mouth_visible": mouth_vis,
-            "mouth_crop_b64": mouth_b64,
-            "text": text,
-            "confidence": conf,
-        }
+        text, conf = "", 0.0
+        # Record preview / calibrate only need the crop. Live decode must not 500 the ROI.
+        if body.session_id not in ("record-preview", "calibrate") and crop is not None:
+            try:
+                dec = sessions.setdefault(body.session_id, StreamingDecoder(settings))
+                dec.push_frame(crop)
+                text, conf, _ = dec.decode_step()
+            except Exception:
+                log.exception("VSR decode failed; returning mouth crop anyway")
+        return _frame_payload(lf, frame, mouth_b64, mouth_vis, text, conf)
 
     @app.post("/api/recording")
     def save_recording(body: RecordingPayload) -> dict[str, Any]:
@@ -297,24 +317,34 @@ def create_app() -> FastAPI:
         if session is None:
             raise HTTPException(404, {"code": "session_missing", "message": "Unknown passage session"})
         n_in = 0
+        last_lf: LandmarkFrame | None = None
+        last_frame: np.ndarray | None = None
         for item in body.frames:
             frame = _decode_jpeg(item.image_b64)
             if frame is None:
                 continue
             n_in += 1
             lf = landmarks.process_bgr(frame)
+            last_lf = lf
+            last_frame = frame
             crop = None
             if lf.roi is not None and lf.mouth_ok:
                 crop = landmarks.mouth_crop(frame, lf.roi)
                 if crop.ndim != 2 or crop.shape != (settings.mouth_size, settings.mouth_size):
                     crop = None
             session.add_frame(item.t_ms, crop, lf.face_in_frame, lf.mouth_ok and crop is not None)
+        fh, fw = (last_frame.shape[0], last_frame.shape[1]) if last_frame is not None else (0, 0)
         return {
             "received": n_in,
             "stream_frames": len(session),
             "mouth_crop_b64": _mouth_jpeg_b64(session.last_crop),
             "face_in_frame": session.last_face_ok,
             "mouth_ok": session.last_mouth_ok,
+            "crop_mode": None if last_lf is None else last_lf.crop_mode,
+            "roi": None if last_lf is None else _roi_dict(last_lf.roi),
+            "frame_width": int(fw),
+            "frame_height": int(fh),
+            "detector_ready": True if last_lf is None else last_lf.detector_ready,
             "audio": False,
             "video_only": True,
         }
@@ -353,8 +383,12 @@ def create_app() -> FastAPI:
                         lf = landmarks.process_bgr(frame)
                         if lf.roi:
                             crop = landmarks.mouth_crop(frame, lf.roi)
-                            dec.push_frame(crop)
-                            text, conf, _ = dec.decode_step()
+                            try:
+                                dec.push_frame(crop)
+                                text, conf, _ = dec.decode_step()
+                            except Exception:
+                                log.exception("VSR decode failed on websocket")
+                                text, conf = "", 0.0
                             await websocket.send_json({"text": text, "confidence": conf})
                 elif msg.get("type") == "reset":
                     dec.reset()

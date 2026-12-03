@@ -9,7 +9,12 @@ from typing import Any
 import numpy as np
 
 from silentspeech.config import Settings, get_settings
-from silentspeech.vision.roi import MouthRoi, crop_mouth_gray, mouth_bbox_from_landmarks
+from silentspeech.vision.roi import (
+    MouthRoi,
+    crop_mouth_gray,
+    face_lower_third_roi,
+    mouth_bbox_from_landmarks,
+)
 
 log = logging.getLogger(__name__)
 
@@ -27,12 +32,33 @@ class LandmarkFrame:
     detector_ready: bool = True
     detector_error: str | None = None
     mouth_ok: bool = False
+    crop_mode: str | None = None  # "lips" | "face_lower_third"
 
 
 def mouth_ok_from_roi(roi: MouthRoi | None, min_side: int = MIN_MOUTH_SIDE_PX) -> bool:
     if roi is None:
         return False
     return roi.width >= min_side and roi.height >= min_side
+
+
+def select_mouth_roi(
+    landmarks_xy: np.ndarray,
+    mouth_indices: tuple[int, ...],
+    img_w: int,
+    img_h: int,
+) -> tuple[MouthRoi | None, str | None]:
+    """Prefer inner/outer lip hull; fall back to the lower third of the face."""
+    lip = mouth_bbox_from_landmarks(landmarks_xy, mouth_indices, img_w, img_h, padding=0.35)
+    if mouth_ok_from_roi(lip):
+        return lip, "lips"
+    face = face_lower_third_roi(landmarks_xy, img_w, img_h)
+    if mouth_ok_from_roi(face):
+        return face, "face_lower_third"
+    if lip is not None:
+        return lip, "lips"
+    if face is not None:
+        return face, "face_lower_third"
+    return None, None
 
 
 class FaceLandmarkRunner:
@@ -69,9 +95,9 @@ class FaceLandmarkRunner:
             output_face_blendshapes=False,
             output_facial_transformation_matrixes=False,
             num_faces=1,
-            min_face_detection_confidence=0.3,
-            min_face_presence_confidence=0.3,
-            min_tracking_confidence=0.3,
+            min_face_detection_confidence=0.2,
+            min_face_presence_confidence=0.2,
+            min_tracking_confidence=0.2,
         )
         self._landmarker = vision.FaceLandmarker.create_from_options(options)
         self._init_error = None
@@ -113,6 +139,7 @@ class FaceLandmarkRunner:
                     detector_ready=False,
                     detector_error=self._init_error,
                     mouth_ok=False,
+                    crop_mode=None,
                 )
 
             import cv2
@@ -131,17 +158,12 @@ class FaceLandmarkRunner:
                     detector_ready=True,
                     detector_error=None,
                     mouth_ok=False,
+                    crop_mode=None,
                 )
 
             lm = result.face_landmarks[0]
             arr = np.array([[p.x * w, p.y * h] for p in lm], dtype=np.float32)
-            roi = mouth_bbox_from_landmarks(
-                arr,
-                self.settings.mouth_indices,
-                w,
-                h,
-                padding=0.35,
-            )
+            roi, crop_mode = select_mouth_roi(arr, self.settings.mouth_indices, w, h)
             stability = self._stability(roi, w, h)
             mouth_ok = mouth_ok_from_roi(roi)
             # Face present if MediaPipe returned landmarks — do not require a 20px mouth.
@@ -154,6 +176,7 @@ class FaceLandmarkRunner:
                 detector_ready=True,
                 detector_error=None,
                 mouth_ok=mouth_ok,
+                crop_mode=crop_mode,
             )
 
     def mouth_crop(self, frame_bgr: np.ndarray, roi: MouthRoi) -> np.ndarray:

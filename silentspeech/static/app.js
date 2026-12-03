@@ -23,6 +23,7 @@ let captureCanvas = null;
 let mouthRaf = 0;
 let lastRoiBitmap = null;
 let lastRoiAt = 0;
+let lastRoi = null;
 let lastFaceOk = false;
 let lastFaceKind = "";
 let recordMode = "passage";
@@ -85,20 +86,84 @@ function activeMouthVideo() {
   if (rec && rec.classList.contains("active")) {
     return document.getElementById("cam-rec");
   }
+  const live = document.getElementById("panel-live");
+  if (live && live.classList.contains("active")) {
+    return document.getElementById("cam-live");
+  }
   return null;
 }
 
-function drawLocalMouth(ctx, video) {
+function activeOverlay() {
+  const cal = document.getElementById("panel-calibrate");
+  if (cal && cal.classList.contains("active")) return document.getElementById("overlay-cal");
+  const rec = document.getElementById("panel-record");
+  if (rec && rec.classList.contains("active")) return document.getElementById("overlay-rec");
+  const live = document.getElementById("panel-live");
+  if (live && live.classList.contains("active")) return document.getElementById("overlay-live");
+  return null;
+}
+
+function applyRoiFromFrame(data) {
+  if (!data) return;
+  if (data.roi && data.face_in_frame) {
+    lastRoi = {
+      x0: data.roi.x0,
+      y0: data.roi.y0,
+      x1: data.roi.x1,
+      y1: data.roi.y1,
+      frame_width: data.frame_width,
+      frame_height: data.frame_height,
+      mode: data.crop_mode || "lips",
+    };
+  } else if (data.face_in_frame === false) {
+    lastRoi = null;
+  }
+  if (data.mouth_crop_b64) acceptRoiJpeg(data.mouth_crop_b64);
+}
+
+function drawLocalMouth(ctx, video, roi) {
   const w = video.videoWidth;
   const h = video.videoHeight;
-  if (!w || !h) return;
-  const side = Math.min(w, h) * 0.38;
-  const sx = (w - side) / 2;
-  const sy = Math.min(h - side, h * 0.52);
+  if (!w || !h || !roi) return false;
+  const fw = roi.frame_width || w;
+  const fh = roi.frame_height || h;
+  const scaleX = w / fw;
+  const scaleY = h / fh;
+  const rw = Math.max(2, (roi.x1 - roi.x0) * scaleX);
+  const rh = Math.max(2, (roi.y1 - roi.y0) * scaleY);
+  const side = Math.max(rw, rh);
+  let sx = roi.x0 * scaleX + rw / 2 - side / 2;
+  let sy = roi.y0 * scaleY + rh / 2 - side / 2;
+  sx = Math.max(0, Math.min(Math.max(0, w - side), sx));
+  sy = Math.max(0, Math.min(Math.max(0, h - side), sy));
   ctx.filter = "grayscale(1)";
   ctx.imageSmoothingEnabled = true;
   ctx.drawImage(video, sx, sy, side, side, 0, 0, ctx.canvas.width, ctx.canvas.height);
   ctx.filter = "none";
+  return true;
+}
+
+function drawMouthOverlay(overlay, video, roi) {
+  if (!overlay || !video) return;
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  if (!vw || !vh) return;
+  if (overlay.width !== vw || overlay.height !== vh) {
+    overlay.width = vw;
+    overlay.height = vh;
+  }
+  const ctx = overlay.getContext("2d");
+  ctx.clearRect(0, 0, overlay.width, overlay.height);
+  if (!roi) return;
+  const fw = roi.frame_width || vw;
+  const fh = roi.frame_height || vh;
+  const x = roi.x0 * (vw / fw);
+  const y = roi.y0 * (vh / fh);
+  const boxW = (roi.x1 - roi.x0) * (vw / fw);
+  const boxH = (roi.y1 - roi.y0) * (vh / fh);
+  ctx.strokeStyle = roi.mode === "lips" ? "#3dd68c" : "#f5a623";
+  ctx.lineWidth = Math.max(2, Math.round(vw / 240));
+  ctx.strokeRect(x, y, boxW, boxH);
 }
 
 function paintMouthLoop() {
@@ -106,14 +171,18 @@ function paintMouthLoop() {
   const video = activeMouthVideo();
   if (canvas && video) {
     const ctx = canvas.getContext("2d");
-    const now = performance.now();
-    if (lastRoiBitmap && now - lastRoiAt < ROI_FRESH_MS) {
-      ctx.filter = "none";
-      ctx.drawImage(lastRoiBitmap, 0, 0, canvas.width, canvas.height);
-    } else if (video.videoWidth) {
-      drawLocalMouth(ctx, video);
+    const drew = video.videoWidth && lastRoi && drawLocalMouth(ctx, video, lastRoi);
+    if (!drew) {
+      const now = performance.now();
+      if (lastRoiBitmap && now - lastRoiAt < ROI_FRESH_MS) {
+        ctx.filter = "none";
+        ctx.drawImage(lastRoiBitmap, 0, 0, canvas.width, canvas.height);
+      } else {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+      }
     }
   }
+  drawMouthOverlay(activeOverlay(), video, lastRoi);
   mouthRaf = requestAnimationFrame(paintMouthLoop);
 }
 
@@ -143,6 +212,10 @@ function faceStatusFromFrame(data) {
     setFaceStatus("warn", "Waiting for camera frame…");
     return;
   }
+  if (data.http_error) {
+    setFaceStatus("err", "Frame analysis failed — not a camera problem");
+    return;
+  }
   if (data.detector_ready === false) {
     setFaceStatus(
       "err",
@@ -150,8 +223,16 @@ function faceStatusFromFrame(data) {
     );
     return;
   }
+  if (data.face_in_frame && data.crop_mode === "lips" && data.mouth_ok) {
+    setFaceStatus("ok", "Mouth locked (lip landmarks)");
+    return;
+  }
+  if (data.face_in_frame && data.crop_mode === "face_lower_third") {
+    setFaceStatus("ok", "Face found — using lower-face crop (lips not locked)");
+    return;
+  }
   if (data.face_in_frame && data.mouth_ok) {
-    setFaceStatus("ok", "Face visible");
+    setFaceStatus("ok", "Mouth region found");
     return;
   }
   if (data.face_in_frame && !data.mouth_ok) {
@@ -383,9 +464,10 @@ async function startCalLoop() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ image_b64: b64, session_id: "calibrate" }),
     });
+    if (!res.ok) return;
     const lastMetrics = await res.json();
     updateCalChecklist(lastMetrics);
-    if (lastMetrics.mouth_crop_b64) acceptRoiJpeg(lastMetrics.mouth_crop_b64);
+    applyRoiFromFrame(lastMetrics);
   }, 200);
 }
 
@@ -428,9 +510,13 @@ async function startRecordPreview() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ image_b64: b64, session_id: "record-preview" }),
       });
+      if (!res.ok) {
+        faceStatusFromFrame({ http_error: true, detector_ready: true });
+        return;
+      }
       const data = await res.json();
       faceStatusFromFrame(data);
-      if (data.mouth_crop_b64) acceptRoiJpeg(data.mouth_crop_b64);
+      applyRoiFromFrame(data);
     } finally {
       recordPreviewInFlight = false;
     }
@@ -481,9 +567,11 @@ document.getElementById("btn-live-start").onclick = async () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ image_b64: b64, session_id: sessionId }),
     });
+    if (!res.ok) return;
     const data = await res.json();
     document.getElementById("live-text").textContent = data.text || "…";
     document.getElementById("live-conf").textContent = (data.confidence || 0).toFixed(2);
+    applyRoiFromFrame(data);
     if (data.mouth_crop_b64) {
       document.getElementById("mouth-crop").src = `data:image/jpeg;base64,${data.mouth_crop_b64}`;
     }
@@ -655,12 +743,13 @@ async function startPassageCapture() {
         body: JSON.stringify({ session_id: sessionIdLocal, frames }),
       });
       const data = await res.json().catch(() => ({}));
-      if (data.mouth_crop_b64) acceptRoiJpeg(data.mouth_crop_b64);
+      applyRoiFromFrame(data);
       if (data.face_in_frame !== undefined) {
         faceStatusFromFrame({
           face_in_frame: data.face_in_frame,
           mouth_ok: data.mouth_ok,
-          detector_ready: true,
+          detector_ready: data.detector_ready !== false,
+          crop_mode: data.crop_mode,
         });
       }
     });

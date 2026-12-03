@@ -23,9 +23,13 @@ def greedy_ctc(log_probs, blank: int = 0) -> list[int]:
 
 def decode_avsr_tokens(token_ids: list[int], tokens_path: Path) -> str:
     data = json.loads(tokens_path.read_text())
-    pieces = data.get("pieces") or data.get("vocab") or []
-    if not pieces and isinstance(data, list):
+    # Shipped Auto-AVSR tokens.json is a JSON list, not {pieces: ...}.
+    if isinstance(data, list):
         pieces = data
+    elif isinstance(data, dict):
+        pieces = data.get("pieces") or data.get("vocab") or []
+    else:
+        pieces = []
     # HF tokens.json from auto-avsr repo: list of strings, blank at 0, unk at end
     out = []
     spm_end = len(pieces) - 1

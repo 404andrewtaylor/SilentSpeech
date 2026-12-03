@@ -34,6 +34,31 @@ class MouthRoi:
         )
 
 
+def _to_pixel_xy(landmarks_xy: np.ndarray, img_w: int, img_h: int) -> np.ndarray:
+    pts = np.asarray(landmarks_xy[:, :2], dtype=np.float32)
+    if pts.size == 0:
+        return pts
+    if pts[:, 0].max() <= 1.5 and pts[:, 1].max() <= 1.5:
+        pts = pts.copy()
+        pts[:, 0] *= img_w
+        pts[:, 1] *= img_h
+    return pts
+
+
+def _square_roi(cx: float, cy: float, side: float, img_w: int, img_h: int, padding: float) -> MouthRoi:
+    side = max(2.0, float(side))
+    half = side / 2.0
+    x0 = int(math.floor(cx - half))
+    y0 = int(math.floor(cy - half))
+    x1 = int(math.ceil(cx + half))
+    y1 = int(math.ceil(cy + half))
+    if x1 <= x0:
+        x1 = x0 + max(2, int(side))
+    if y1 <= y0:
+        y1 = y0 + max(2, int(side))
+    return MouthRoi(x0=x0, y0=y0, x1=x1, y1=y1, padding=padding).clip(img_w, img_h)
+
+
 def mouth_bbox_from_landmarks(
     landmarks_xy: np.ndarray,
     mouth_indices: tuple[int, ...],
@@ -44,11 +69,9 @@ def mouth_bbox_from_landmarks(
     """Compute mouth ROI from normalized or pixel landmark coordinates."""
     if landmarks_xy.shape[0] <= max(mouth_indices):
         return None
-    pts = landmarks_xy[list(mouth_indices), :2]
-    if pts[:, 0].max() <= 1.5 and pts[:, 1].max() <= 1.5:
-        pts = pts.copy()
-        pts[:, 0] *= img_w
-        pts[:, 1] *= img_h
+    pts = _to_pixel_xy(landmarks_xy[list(mouth_indices)], img_w, img_h)
+    if pts.size == 0:
+        return None
     xmin, ymin = pts.min(axis=0)
     xmax, ymax = pts.max(axis=0)
     cx = (xmin + xmax) / 2.0
@@ -56,17 +79,33 @@ def mouth_bbox_from_landmarks(
     w = xmax - xmin
     h = ymax - ymin
     side = max(w, h) * (1.0 + padding)
-    half = side / 2.0
-    x0 = int(math.floor(cx - half))
-    y0 = int(math.floor(cy - half))
-    x1 = int(math.ceil(cx + half))
-    y1 = int(math.ceil(cy + half))
-    if x1 <= x0:
-        x1 = x0 + max(2, int(side))
-    if y1 <= y0:
-        y1 = y0 + max(2, int(side))
-    roi = MouthRoi(x0=x0, y0=y0, x1=x1, y1=y1, padding=padding)
-    return roi.clip(img_w, img_h)
+    return _square_roi(cx, cy, side, img_w, img_h, padding)
+
+
+def face_lower_third_roi(
+    landmarks_xy: np.ndarray,
+    img_w: int,
+    img_h: int,
+    padding: float = 0.2,
+) -> MouthRoi | None:
+    """Mouth stand-in: square around the lower ~45% of the full face hull."""
+    if landmarks_xy.size == 0:
+        return None
+    pts = _to_pixel_xy(landmarks_xy, img_w, img_h)
+    if pts.size == 0:
+        return None
+    xmin, ymin = pts.min(axis=0)
+    xmax, ymax = pts.max(axis=0)
+    fw = xmax - xmin
+    fh = ymax - ymin
+    if fw < 8 or fh < 8:
+        return None
+    y0 = ymin + fh * 0.55
+    y1 = ymax
+    cx = (xmin + xmax) / 2.0
+    cy = (y0 + y1) / 2.0
+    side = max(fw * 0.55, y1 - y0) * (1.0 + padding)
+    return _square_roi(cx, cy, side, img_w, img_h, padding)
 
 
 def crop_mouth_gray(frame_bgr: np.ndarray, roi: MouthRoi, out_size: int) -> np.ndarray:
