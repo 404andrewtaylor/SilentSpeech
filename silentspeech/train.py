@@ -9,11 +9,12 @@ from pathlib import Path
 
 import torch
 import torch.nn.functional as F
-from torch.utils.data import DataLoader, WeightedRandomSampler
+from torch.utils.data import DataLoader, Subset, WeightedRandomSampler
 
 from silentspeech.config import get_settings
 from silentspeech.data.dataset import UserLipDataset, collate_ctc
-from silentspeech.models.lip_ctc import LipCTC
+from silentspeech.inference.decoder import beam_ctc, greedy_ctc
+from silentspeech.models.lip_ctc import LipCTC, ids_to_text
 
 
 def ctc_loss(
@@ -75,13 +76,121 @@ def train_epoch(
     return total / max(1, count)
 
 
+def _normalize_text(s: str) -> str:
+    return " ".join(s.upper().split())
+
+
+def related_to_label(gold: str, pred: str) -> bool:
+    """Held-in decode is recognizably the prompt (not blank/TH prior)."""
+    g = _normalize_text(gold)
+    p = _normalize_text(pred)
+    if not g or not p:
+        return False
+    if g == p:
+        return True
+    gw = [w for w in g.split() if len(w) >= 2]
+    if gw and all(w in p for w in gw):
+        return True
+    hits = sum(1 for w in gw if w in p)
+    if gw and hits >= max(1, (len(gw) + 1) // 2):
+        return True
+    gs = g.replace(" ", "")
+    ps = p.replace(" ", "")
+    if gs and ps and (gs in ps or ps in gs):
+        return True
+    return False
+
+
+def decode_sample(model: LipCTC, ds: UserLipDataset, idx: int, device: torch.device, beam_size: int = 0) -> str:
+    x, _y, _n = ds[idx]
+    vol = x.unsqueeze(0).unsqueeze(0).to(device)
+    with torch.no_grad():
+        logits = model(vol)
+        logp = F.log_softmax(logits, dim=-1)[0]
+    ids = beam_ctc(logp, beam_size=beam_size) if beam_size and beam_size > 1 else greedy_ctc(logp)
+    return ids_to_text(ids)
+
+
+def eval_held_in(
+    model: LipCTC,
+    ds: UserLipDataset,
+    device: torch.device,
+    *,
+    beam_size: int = 0,
+    max_passages: int = 12,
+    print_all_cards: bool = True,
+    score_all_passages: bool = False,
+) -> dict[str, float]:
+    model.eval()
+    card_rel = 0
+    card_n = 0
+    rows: list[str] = []
+    for i in ds.card_indices:
+        gold = ds.samples[i][1]
+        pred = decode_sample(model, ds, i, device, beam_size=beam_size)
+        card_n += 1
+        ok = related_to_label(gold, pred)
+        card_rel += int(ok)
+        mark = "OK" if ok else "  "
+        if print_all_cards:
+            rows.append(f"  {mark} gold={gold!r:24} pred={pred!r}")
+    pass_rel = 0
+    pass_n = 0
+    pass_ids = ds.passage_indices if score_all_passages else ds.passage_indices[:max_passages]
+    pass_show = set(ds.passage_indices[:max_passages])
+    for i in pass_ids:
+        gold = ds.samples[i][1]
+        pred = decode_sample(model, ds, i, device, beam_size=beam_size)
+        pass_n += 1
+        ok = related_to_label(gold, pred)
+        pass_rel += int(ok)
+        if i in pass_show:
+            mark = "OK" if ok else "  "
+            gshow = gold if len(gold) <= 56 else gold[:53] + "..."
+            rows.append(f"  {mark} gold={gshow!r} pred={pred!r}")
+    if rows:
+        print("held-in decode:", flush=True)
+        for line in rows:
+            print(line, flush=True)
+    card_frac = card_rel / max(1, card_n)
+    pass_frac = pass_rel / max(1, pass_n)
+    scope = "all" if score_all_passages else f"first {pass_n}"
+    print(
+        f"  cards related {card_rel}/{card_n} ({card_frac:.0%})  "
+        f"passages related {pass_rel}/{pass_n} ({pass_frac:.0%}, {scope})",
+        flush=True,
+    )
+    model.train()
+    return {
+        "card_n": float(card_n),
+        "card_related": float(card_rel),
+        "passage_n": float(pass_n),
+        "passage_related": float(pass_rel),
+    }
+
+
+def _make_loader(ds: UserLipDataset, batch_size: int, *, card_only: bool) -> DataLoader:
+    batch_size = min(batch_size, max(1, len(ds) if not card_only else max(1, ds.n_cards)))
+    if card_only and ds.card_indices:
+        subset = Subset(ds, ds.card_indices)
+        return DataLoader(subset, batch_size=min(batch_size, len(subset)), shuffle=True, collate_fn=collate_ctc)
+    if ds.n_cards and ds.n_passage:
+        n_samples = max(len(ds), ds.n_cards * 8 + ds.n_passage)
+        sampler = WeightedRandomSampler(ds.weights, num_samples=n_samples, replacement=True)
+        return DataLoader(ds, batch_size=batch_size, sampler=sampler, collate_fn=collate_ctc)
+    return DataLoader(ds, batch_size=batch_size, shuffle=True, collate_fn=collate_ctc)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Fine-tune SilentSpeech LipCTC (no audio)")
     parser.add_argument("--data", type=Path, default=None)
-    parser.add_argument("--epochs", type=int, default=20)
-    parser.add_argument("--lr", type=float, default=1e-4)
-    parser.add_argument("--batch-size", type=int, default=2)
+    parser.add_argument("--epochs", type=int, default=40)
+    parser.add_argument("--lr", type=float, default=1e-3)
+    parser.add_argument("--batch-size", type=int, default=4)
     parser.add_argument("--out", type=Path, default=None)
+    parser.add_argument("--eval-only", action="store_true", help="Decode held-in training clips and exit")
+    parser.add_argument("--beam-size", type=int, default=0, help="Prefix beam width; 0 = greedy")
+    parser.add_argument("--no-resume", action="store_true", help="Ignore an existing checkpoint")
     args = parser.parse_args(argv)
     settings = get_settings()
     data_dir = args.data or settings.data_dir
@@ -105,55 +214,78 @@ def main(argv: list[str] | None = None) -> int:
     device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
     print(f"device {device}", flush=True)
     model = LipCTC().to(device)
-    if out_path.is_file():
+    n_params = sum(p.numel() for p in model.parameters())
+    print(f"n_params {n_params}", flush=True)
+
+    if args.eval_only:
+        if not out_path.is_file():
+            print("No checkpoint at", out_path, file=sys.stderr)
+            return 2
         try:
             model = LipCTC.load_checkpoint(out_path, device)
-            model.train()
+        except Exception as exc:
+            print("failed to load", out_path, exc, file=sys.stderr)
+            return 2
+        eval_held_in(model, ds, device, beam_size=args.beam_size, max_passages=16, print_all_cards=True)
+        return 0
+
+    if out_path.is_file() and not args.no_resume:
+        try:
+            loaded = LipCTC.load_checkpoint(out_path, device)
+            loaded.train()
+            model = loaded
             print("resumed", out_path, flush=True)
-        except Exception:
-            pass
+        except Exception as exc:
+            print("not resuming", out_path, f"({exc})", flush=True)
 
-    batch_size = min(args.batch_size, len(ds))
+    card_epochs = 0
+    if ds.n_cards:
+        card_epochs = max(1, args.epochs // 4) if args.epochs >= 4 else args.epochs
+    print(f"curriculum card-only epochs={card_epochs} then mixed", flush=True)
+    card_loader = _make_loader(ds, args.batch_size, card_only=True) if card_epochs else None
+    mixed_loader = _make_loader(ds, args.batch_size, card_only=False)
     if ds.n_cards and ds.n_passage:
-        sampler = WeightedRandomSampler(ds.weights, num_samples=len(ds), replacement=True)
-        loader = DataLoader(
-            ds,
-            batch_size=batch_size,
-            sampler=sampler,
-            collate_fn=collate_ctc,
-        )
-        print("sampler weighted (downweight 3-word cards vs passage)", flush=True)
-    else:
-        loader = DataLoader(
-            ds,
-            batch_size=batch_size,
-            shuffle=True,
-            collate_fn=collate_ctc,
-        )
+        print("sampler weighted (upsample 3-word cards vs passage)", flush=True)
 
-    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.0)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    def save(epochs_done: int, loss: float) -> None:
-        torch.save(
-            {
-                "state_dict": model.state_dict(),
-                "num_classes": model.fc.out_features,
-                "epochs": epochs_done,
-                "train_loss": loss,
-                "n_trainable": len(ds),
-                "n_cards": ds.n_cards,
-                "n_passage": ds.n_passage,
-            },
-            out_path,
-        )
+    def save(epochs_done: int, loss: float, metrics: dict[str, float] | None = None) -> None:
+        payload = {
+            "state_dict": model.state_dict(),
+            "num_classes": model.fc.out_features,
+            "arch": "gap_lstm",
+            "epochs": epochs_done,
+            "train_loss": loss,
+            "n_params": n_params,
+            "n_trainable": len(ds),
+            "n_cards": ds.n_cards,
+            "n_passage": ds.n_passage,
+        }
+        if metrics:
+            payload.update(metrics)
+        torch.save(payload, out_path)
         print("Saved", out_path, f"epochs={epochs_done}", flush=True)
 
     last_loss = 0.0
+    last_metrics: dict[str, float] = {}
     for ep in range(args.epochs):
+        card_only = ep < card_epochs
+        loader = card_loader if card_only and card_loader is not None else mixed_loader
+        phase = "cards" if card_only else "mixed"
         last_loss = train_epoch(model, loader, optimizer, device)
-        print(f"epoch {ep + 1}/{args.epochs} loss={last_loss:.4f}", flush=True)
-        save(ep + 1, last_loss)
+        print(f"epoch {ep + 1}/{args.epochs} phase={phase} loss={last_loss:.4f}", flush=True)
+        milestone = ep == 0 or ep + 1 == args.epochs or (ep + 1) % 5 == 0
+        last_metrics = eval_held_in(
+            model,
+            ds,
+            device,
+            beam_size=0,
+            max_passages=4,
+            print_all_cards=milestone,
+            score_all_passages=ep + 1 == args.epochs,
+        )
+        save(ep + 1, last_loss, last_metrics)
     return 0
 
 

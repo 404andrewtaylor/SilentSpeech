@@ -50,12 +50,16 @@ def sample_skip_reason(meta: dict, crops_path: Path) -> str | None:
     return None
 
 
+def is_passage_meta(meta: dict) -> bool:
+    return bool(meta.get("passage_id") or meta.get("passage_session"))
+
+
 def _sample_weight(meta: dict, transcript: str) -> float:
-    """Downweight 3-word cards relative to longer passage sentences."""
-    n_words = max(1, len(transcript.split()))
-    if meta.get("passage_id") or meta.get("passage_session"):
-        return max(1.0, n_words / 3.0)
-    return 1.0
+    """Upsample short viseme cards — CTC learns short alignments first."""
+    del transcript
+    if is_passage_meta(meta):
+        return 1.0
+    return 10.0
 
 
 class UserLipDataset(Dataset):
@@ -68,6 +72,8 @@ class UserLipDataset(Dataset):
         self.skipped: list[tuple[str, str]] = []
         self.n_cards = 0
         self.n_passage = 0
+        self.card_indices: list[int] = []
+        self.passage_indices: list[int] = []
         if root.is_dir():
             for meta in sorted(root.glob("*/metadata.json")):
                 data = json.loads(meta.read_text())
@@ -78,12 +84,15 @@ class UserLipDataset(Dataset):
                     self.skipped.append((sid, reason))
                     continue
                 transcript = data.get("transcript", "").strip()
+                idx = len(self.samples)
                 self.samples.append((crops, transcript.upper()))
                 self.weights.append(_sample_weight(data, transcript))
-                if data.get("passage_id") or data.get("passage_session"):
+                if is_passage_meta(data):
                     self.n_passage += 1
+                    self.passage_indices.append(idx)
                 else:
                     self.n_cards += 1
+                    self.card_indices.append(idx)
 
     def __len__(self) -> int:
         return len(self.samples)

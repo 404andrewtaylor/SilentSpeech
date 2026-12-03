@@ -4,12 +4,19 @@ import json
 from pathlib import Path
 
 
-def greedy_ctc(log_probs, blank: int = 0) -> list[int]:
-    """log_probs: (T, C) numpy or torch."""
+def _as_numpy(log_probs):
     import numpy as np
 
     if hasattr(log_probs, "detach"):
         log_probs = log_probs.detach().cpu().numpy()
+    return np.asarray(log_probs)
+
+
+def greedy_ctc(log_probs, blank: int = 0) -> list[int]:
+    """log_probs: (T, C) numpy or torch."""
+    import numpy as np
+
+    log_probs = _as_numpy(log_probs)
     ids = np.argmax(log_probs, axis=-1).tolist()
     collapsed: list[int] = []
     prev = None
@@ -19,6 +26,53 @@ def greedy_ctc(log_probs, blank: int = 0) -> list[int]:
         collapsed.append(i)
         prev = i
     return [i for i in collapsed if i != blank]
+
+
+def _logsumexp(a: float, b: float) -> float:
+    import math
+
+    if a < b:
+        a, b = b, a
+    if b < -1e20:
+        return a
+    return a + math.log1p(math.exp(b - a))
+
+
+def beam_ctc(log_probs, blank: int = 0, beam_size: int = 8) -> list[int]:
+    """Prefix beam search. log_probs: (T, C). Same blank/collapse rules as greedy."""
+    log_probs = _as_numpy(log_probs)
+    t_steps, n_classes = log_probs.shape
+    neg_inf = -1e30
+    beam: dict[tuple[int, ...], tuple[float, float]] = {(): (0.0, neg_inf)}
+    for t in range(t_steps):
+        lp = log_probs[t]
+        nxt: dict[tuple[int, ...], tuple[float, float]] = {}
+        for prefix, (p_b, p_nb) in beam.items():
+            p_tot = _logsumexp(p_b, p_nb)
+            b0, n0 = nxt.get(prefix, (neg_inf, neg_inf))
+            nxt[prefix] = (_logsumexp(b0, p_tot + float(lp[blank])), n0)
+            for c in range(n_classes):
+                if c == blank:
+                    continue
+                ext = prefix + (c,)
+                if prefix and prefix[-1] == c:
+                    b1, n1 = nxt.get(ext, (neg_inf, neg_inf))
+                    nxt[ext] = (b1, _logsumexp(n1, p_b + float(lp[c])))
+                    b2, n2 = nxt[prefix]
+                    nxt[prefix] = (b2, _logsumexp(n2, p_nb + float(lp[c])))
+                else:
+                    b1, n1 = nxt.get(ext, (neg_inf, neg_inf))
+                    nxt[ext] = (b1, _logsumexp(n1, p_tot + float(lp[c])))
+        scored = sorted(nxt.items(), key=lambda kv: _logsumexp(kv[1][0], kv[1][1]), reverse=True)
+        beam = dict(scored[:beam_size])
+    best = max(beam.items(), key=lambda kv: _logsumexp(kv[1][0], kv[1][1]))[0]
+    return list(best)
+
+
+def decode_log_probs(log_probs, blank: int = 0, beam_size: int = 0) -> list[int]:
+    if beam_size and beam_size > 1:
+        return beam_ctc(log_probs, blank=blank, beam_size=beam_size)
+    return greedy_ctc(log_probs, blank=blank)
 
 
 def decode_avsr_tokens(token_ids: list[int], tokens_path: Path) -> str:

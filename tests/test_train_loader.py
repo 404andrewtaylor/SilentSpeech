@@ -5,8 +5,9 @@ import torch
 
 from silentspeech.data.dataset import UserLipDataset, collate_ctc
 from silentspeech.data.recording import save_recording_sample
-from silentspeech.models.lip_ctc import LipCTC
-from silentspeech.train import ctc_loss, main as train_main
+from silentspeech.inference.decoder import greedy_ctc
+from silentspeech.models.lip_ctc import LipCTC, ids_to_text
+from silentspeech.train import ctc_loss, main as train_main, related_to_label, train_epoch
 
 
 def test_collate_and_forward(tmp_path: Path):
@@ -33,3 +34,40 @@ def test_train_cli_writes_checkpoint(tmp_path: Path):
     rc = train_main(["--data", str(tmp_path), "--epochs", "1", "--out", str(out), "--batch-size", "2"])
     assert rc == 0
     assert out.is_file()
+
+
+def test_lipctc_is_small_enough_to_train():
+    n = sum(p.numel() for p in LipCTC().parameters())
+    assert n < 5_000_000
+
+
+def test_related_to_label():
+    assert related_to_label("POP BOB MOM", "POP BOB MOM")
+    assert related_to_label("BUY MY PIE", "BUY MY PIE")
+    assert not related_to_label("POP BOB MOM", "")
+    assert not related_to_label("POP BOB MOM", "TH")
+    assert related_to_label("MAP A BABY", "MAP BABY")
+
+
+def test_overfit_two_short_clips(tmp_path: Path):
+    """Train/decode path must memorize two labeled windows, not collapse to blank."""
+    for text, val in [("POP", 40), ("MOM", 200)]:
+        crops = [np.full((96, 96), val, dtype=np.uint8) for _ in range(16)]
+        save_recording_sample(tmp_path, text, crops)
+    ds = UserLipDataset(tmp_path)
+    loader = torch.utils.data.DataLoader(ds, batch_size=2, shuffle=True, collate_fn=collate_ctc)
+    device = torch.device("cpu")
+    model = LipCTC().to(device)
+    opt = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=0.0)
+    for _ in range(40):
+        train_epoch(model, loader, opt, device)
+    model.eval()
+    preds = []
+    for i in range(len(ds)):
+        x, _y, _n = ds[i]
+        with torch.no_grad():
+            logp = torch.nn.functional.log_softmax(model(x.unsqueeze(0).unsqueeze(0)), dim=-1)[0]
+        preds.append(ids_to_text(greedy_ctc(logp)))
+    golds = [t for _p, t in ds.samples]
+    hits = sum(1 for g, p in zip(golds, preds) if related_to_label(g, p))
+    assert hits >= 1, f"golds={golds} preds={preds}"

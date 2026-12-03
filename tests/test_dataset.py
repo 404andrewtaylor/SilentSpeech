@@ -3,7 +3,7 @@ from pathlib import Path
 
 import numpy as np
 
-from silentspeech.data.dataset import UserLipDataset
+from silentspeech.data.dataset import UserLipDataset, _sample_weight
 from silentspeech.data.recording import save_recording_sample
 from silentspeech.models.lip_ctc import char_to_index
 
@@ -11,6 +11,15 @@ from silentspeech.models.lip_ctc import char_to_index
 def test_char_to_index_blank_offset():
     assert char_to_index("A") > 0
     assert char_to_index(" ") == char_to_index(" ")
+    assert char_to_index("A") == 2
+    assert char_to_index(" ") == 1
+
+
+def test_sample_weight_upsamples_cards():
+    card = _sample_weight({}, "POP BOB MOM")
+    passage = _sample_weight({"passage_id": "p001"}, "THE MOON MOVED OVER THE POOL")
+    assert card > passage
+    assert passage == 1.0
 
 
 def test_user_dataset_loader(tmp_path: Path):

@@ -6,20 +6,31 @@ Verifier: executor runs acceptance in this session
 
 ## Change
 
-Finish the product loop after the recording session:
+Held-in training-clip decode was empty (cards) or `TH` (passages). That is a train/decode bug, not “small data.”
 
-1. Keep on-screen prompt labels (tolerate a few missed/mis-mouthed words). Drop only unusable clips (exclude/bad, empty crops, tiny n_frames, face-lost majority, CTC length mismatch).
-2. Fine-tune LipCTC on `data/user` for 20 epochs on MPS. Checkpoint only at `models/user/checkpoint.pt` (gitignored). First 20-epoch run died after epoch 4 (loss 3.04→2.90) with no weights saved — agent shell/pipeline killed. Repair: save every epoch, MPS empty_cache, run as `launchctl submit -l silentspeech.train`. Completed: epoch 20 loss=2.8519. Then `launchctl remove silentspeech.train` so it did not respawn. Restarted `silentspeech.local` to load the checkpoint.
-3. Live decode must load that checkpoint (already prefers `_user_loaded` over ONNX).
-4. Restart `launchctl` job `silentspeech.local` only after the checkpoint exists so 8765 serves the new weights.
-5. Push code/docs/orchestrate after each coherent fix. Never commit `data/user/**` media, `*.npy`, `*.pt`, `*.onnx`, `.env`, secrets.
+### Diagnosed root cause (evidence)
+
+- Vocab/blank/greedy mapping is correct (blank=0, `VOCAB[k-1]`). Not tokens.json, not ONNX, not SPM vs char.
+- Previous LipCTC LSTM input was `96*22*22=46464` → **97.6M params** (97.3M LSTM).
+- 20 epochs at 1e-4: loss 3.03→2.85. Checkpoint decode: **98.2% frames argmax blank**.
+- Cards T=75: all blank → `''`. Passages: frames 0–1 emit T then H, rest blank → `TH`.
+- Shuffled-frame passage still decoded `TH` — sequence-length prior, not visemes.
+- Sampler **downweighted** the short 3-word cards CTC needs as curriculum.
+
+### Fix
+
+1. Spatial GAP to 128-d per frame, GroupNorm (batch 2–4), blank bias −2. ~3.0M params.
+2. Upsample cards 10×; first 25% of epochs cards-only.
+3. Default lr 1e-3, AdamW, no weight decay. Retrain from scratch (`--no-resume`).
+4. Held-in greedy decode logged each epoch. `--eval-only` / beam available.
+5. Do not hardcode sentences. Keep `data/user` and checkpoints gitignored.
 
 ## Acceptance checks (must run in this session)
 
 ```bash
 git ls-files data/user models
 curl -sS http://127.0.0.1:8765/api/recordings
-python -m silentspeech.train --data data/user --epochs 20 --out models/user/checkpoint.pt
+python -m silentspeech.train --eval-only
 curl -sS http://127.0.0.1:8765/health
 pytest -q
 git status -sb
@@ -28,20 +39,14 @@ git log -1 --format='%H %an %ae %s'
 
 Pass criteria:
 
-- `git ls-files data/user models` is only README/.gitkeep
-- recordings count is the on-disk set (244 items; 243 trainable after v01 drop)
-- train exits 0, writes `models/user/checkpoint.pt`, prints epoch losses (not a 1-step stub)
-- `/health` is 200 with `user_checkpoint: true` and `audio: false`
+- Majority of 3-word cards (v02–v34) greedy-decode text recognizably related to the prompt
+- Some passage sentences related, not a universal TH/blank
+- `/health` 200 with `user_checkpoint: true` and `audio: false`
 - pytest passes
-- origin/main has the latest code SHA; working tree has no unpushed code
+- origin/main has the latest code SHA; no `data/user` media or `*.pt` committed
 
 ## Re-plan if
 
-- train OOM / CTC crash twice on MPS → cut batch size or force CPU CTC (already has CPU fallback) and rerun
-- live `/health` stays `user_checkpoint: false` after restart → path/cwd of launchctl job is wrong
-- decode still uses ONNX after checkpoint load → `_user_loaded` path is broken
-- overlay/API 500s on live frames → isolate decode exceptions (already wrapped)
-
-## Honesty
-
-A 243-clip personal set will not be SOTA. Pipeline success is silent text from the user checkpoint, not hardcoded sentences.
+- card related rate still < 50% after 50 epochs → raise lr or extend card-only phase
+- MPS OOM → batch size 2
+- live `/health` user_checkpoint false after restart → launchctl cwd/path

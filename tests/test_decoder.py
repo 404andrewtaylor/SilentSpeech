@@ -3,7 +3,8 @@ from pathlib import Path
 
 import numpy as np
 
-from silentspeech.inference.decoder import decode_avsr_tokens, greedy_ctc
+from silentspeech.inference.decoder import beam_ctc, decode_avsr_tokens, greedy_ctc
+from silentspeech.models.lip_ctc import ids_to_text
 
 
 def test_greedy_ctc_collapse():
@@ -15,6 +16,13 @@ def test_greedy_ctc_collapse():
     log_probs[3, 3] = 0.0
     ids = greedy_ctc(log_probs)
     assert ids == [2, 3]
+    assert beam_ctc(log_probs, beam_size=4) == [2, 3]
+
+
+def test_ids_to_text_blank_offset():
+    assert ids_to_text([]) == ""
+    assert ids_to_text([0, 2, 3]) == "AB"  # blank 0 skipped; 2='A', 3='B'
+    assert ids_to_text([21, 9]) == "TH"
 
 
 def test_decode_avsr_tokens_accepts_json_list(tmp_path: Path):

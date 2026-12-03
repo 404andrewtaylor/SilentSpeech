@@ -1,30 +1,24 @@
 # Orchestrate progress
 
-- Status: done
+- Status: executing
 - Orchestrator: grok 4.6 high (parent)
 - Executor: cursor-grok-4.6-high
 - Verifier: executor (not named)
-- Task: Inventory recordings, fine-tune LipCTC, wire live silent decode
+- Task: Make greedy/beam CTC decode of held-in training samples produce recognizable text (not blank/TH)
 - Acceptance commands:
-  - `git ls-files data/user models`
-  - `curl -sS http://127.0.0.1:8765/api/recordings`
-  - `python -m silentspeech.train --data data/user --epochs 20 --out models/user/checkpoint.pt`
-  - `curl -sS http://127.0.0.1:8765/health`
+  - `python -m silentspeech.train --eval-only`
   - `pytest -q`
+  - `curl -sS http://127.0.0.1:8765/health`
+  - `git ls-files data/user models`
 - Last evidence:
-  - command: `git ls-files data/user models`
+  - command: decode all 243 clips through previous checkpoint
   - exit code: 0
-  - output: data/user/.gitkeep, data/user/README.md, models/.gitkeep, models/README.md
-  - command: `curl -sS http://127.0.0.1:8765/api/recordings`
-  - output: count 244, audio false, video_only true
-  - command: launchctl train 20 epochs (first agent-shell run died after epoch 4; rerun via launchctl silentspeech.train)
-  - output (tail): epoch 1/20 loss=3.0342 … epoch 20/20 loss=2.8519; Saved models/user/checkpoint.pt epochs=20
-  - checkpoint meta: epochs=20 train_loss=2.851855 n_trainable=243 n_cards=33 n_passage=210 (local only, gitignored)
-  - command: `pytest -q`
+  - output (tail): 98.2% argmax blank; cards 0/33 empty; passages emit TH/THE; shuffled frames still TH; 97.6M params (97.3M LSTM on 96*22*22)
+  - command: `pytest -q` (after architecture fix, before retrain)
   - exit code: 0
-  - output: 51 passed, 1 warning in 6.21s
-  - command: `curl -sS http://127.0.0.1:8765/health`
-  - output: {"status":"ok","audio":false,"onnx_model":true,"user_checkpoint":true,"face_landmarker":true,"face_landmarker_error":null}
-  - live: StreamingDecoder._user_loaded True (user checkpoint preferred over ONNX); sample decode emits '' or 'TH', not hardcoded sentences
-- Open items: none for the product loop. Accuracy on this 243-clip personal set is weak (CTC loss plateaued ~2.85).
-- Next command: none
+  - output: 56 passed, 1 warning in 14.76s
+- Open items:
+  - Retrain LipCTC from scratch on MPS with compact frontend + card curriculum
+  - Confirm majority of v02–v34 cards decode related to labels
+  - Restart silentspeech.local only after new checkpoint
+- Next command: `python -m silentspeech.train --data data/user --epochs 50 --lr 1e-3 --batch-size 4 --no-resume --out models/user/checkpoint.pt`

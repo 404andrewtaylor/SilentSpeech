@@ -8,7 +8,7 @@ import torch
 from silentspeech.config import Settings, get_settings
 from silentspeech.inference.decoder import greedy_ctc
 from silentspeech.inference.onnx_vsr import OnnxVsrEngine
-from silentspeech.models.lip_ctc import VOCAB, LipCTC
+from silentspeech.models.lip_ctc import LipCTC, ids_to_text
 from silentspeech.vision.roi import center_crop_88, normalize_avsr
 
 
@@ -60,7 +60,7 @@ class StreamingDecoder:
             logits = self._torch_model(tensor)
             log_probs = torch.log_softmax(logits, dim=-1)[0].cpu().numpy()
         ids = greedy_ctc(log_probs)
-        text = self._ids_to_text(ids)
+        text = ids_to_text(ids)
         conf = float(np.exp(log_probs.max(axis=-1).mean()) * 0.25)
         if not self._user_loaded:
             conf = min(conf, 0.15)
@@ -78,11 +78,7 @@ class StreamingDecoder:
 
     @staticmethod
     def _ids_to_text(ids: list[int]) -> str:
-        chars = []
-        for i in ids:
-            if 0 < i <= len(VOCAB):
-                chars.append(VOCAB[i - 1])
-        return "".join(chars).strip()
+        return ids_to_text(ids)
 
     def reset(self) -> None:
         self.buffer.clear()
