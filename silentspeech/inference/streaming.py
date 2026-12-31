@@ -144,7 +144,7 @@ class StreamingDecoder:
             return raw[-window:]
         return raw
 
-    def decode_step(self) -> tuple[str, float, bool]:
+    def decode_step(self, lm: str = "") -> tuple[str, float, bool]:
         """Returns (text, confidence, is_final)."""
         frames = self._window_frames()
         if frames is None:
@@ -155,7 +155,19 @@ class StreamingDecoder:
         if self.onnx.available:
             vid = self.onnx.encode_window(frames)
             adapter = self._adapter if self._adapter_live else None
-            text, conf = self.onnx.infer(vid, adapter=adapter)
+            use_lm = (lm or getattr(self.settings, "lm", "") or "").strip().lower()
+            if use_lm == "grid" and adapter is None:
+                log_probs = self.onnx.log_probs(vid)
+                if log_probs is None:
+                    text, conf = "", 0.0
+                else:
+                    from silentspeech.inference.grid_lm import decode_grid_ctc
+
+                    text = decode_grid_ctc(log_probs, self.settings.tokens_json)
+                    conf = float(np.exp(log_probs.max(axis=-1).mean())) if log_probs.size else 0.0
+                    conf = min(1.0, conf)
+            else:
+                text, conf = self.onnx.infer(vid, adapter=adapter)
             self.last_text = text
             self.last_confidence = conf
             self._did_decode = True

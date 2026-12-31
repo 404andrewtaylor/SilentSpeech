@@ -2,7 +2,7 @@
 
 Local **visual-only** lip reading: webcam → text. **No microphone, no audio capture, no audio processing.**
 
-Live decode uses pretrained **Auto-AVSR visual CTC** (LRS3, int8 ONNX) with Auto-AVSR mouth alignment: MediaPipe keypoints → similarity transform onto the 20-word mean face → 96×96 mouth patch → 88×88 crop. The old 33-card GAP-LSTM is not the live engine.
+Live decode uses pretrained **Auto-AVSR visual CTC** (LRS3, int8 ONNX) with Auto-AVSR mouth alignment: MediaPipe keypoints → similarity transform onto the 20-word mean face → 96×96 mouth patch → 88×88 crop. The old 33-card GAP-LSTM is not the live engine. Optional GRID grammar decoding scores the 64 000 legal GRID sentences with the CTC likelihood; it is for GRID-style prompts, not open speech.
 
 ## Requirements
 
@@ -55,12 +55,21 @@ Detached local server: `scripts/run_server.sh`
 ## Eval
 
 ```bash
-python3 -m silentspeech.eval_public --n 40
+python3 -m silentspeech.eval_public --n 40                 # greedy CTC, open vocabulary
 python3 -m silentspeech.eval_public --n 40 --beam 8
-python3 -m silentspeech.eval_public --n 10 --unaligned   # old lower-face crop, for comparison
+python3 -m silentspeech.eval_public --n 40 --lm grid       # GRID 51-word grammar + CTC likelihood
+python3 -m silentspeech.eval_public --n 10 --unaligned     # old lower-face crop, for comparison
 ```
 
-Prints gold vs prediction plus corpus WER/CER. GRID sentences are a different domain from LRS3 TED talks, so WER is expected to be worse than the published LRS3 19.1% (that number also uses beam search + an RNN language model). This ONNX file is the encoder + CTC head only.
+Prints gold vs prediction plus corpus WER/CER. GRID talker s1, first 40 clips, Auto-AVSR aligned crops, this machine:
+
+| Decode | WER | CER |
+|---|---|---|
+| Greedy CTC, no LM | 0.713 | 0.499 |
+| Beam 8, no LM | 0.713 | 0.505 |
+| GRID grammar + CTC likelihood | 0.163 | 0.077 |
+
+GRID sentences are a different domain from LRS3 TED talks, so open-vocabulary WER is worse than the published LRS3 19.1% (that number also uses beam search + an RNN language model). `--lm grid` only helps GRID-style 6-word prompts. Live read defaults to open-vocabulary greedy CTC. The live page has a GRID grammar checkbox for those prompts; leave it off for ordinary speech.
 
 ## Audio policy
 

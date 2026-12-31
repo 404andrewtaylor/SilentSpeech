@@ -99,8 +99,24 @@ def crops_unaligned(runner: FaceLandmarkRunner, frames: list[np.ndarray]) -> lis
     return out
 
 
-def decode_crops(engine: OnnxVsrEngine, crops: list[np.ndarray]) -> tuple[str, float]:
+def decode_crops(
+    engine: OnnxVsrEngine,
+    crops: list[np.ndarray],
+    *,
+    lm: str = "",
+) -> tuple[str, float]:
     vid = engine.encode_window(crops)
+    if lm == "grid":
+        log_probs = engine.log_probs(vid)
+        if log_probs is None:
+            return "", 0.0
+        from silentspeech.inference.decoder import decode_avsr_tokens, greedy_ctc
+        from silentspeech.inference.grid_lm import decode_grid_ctc
+
+        greedy = decode_avsr_tokens(greedy_ctc(log_probs), engine.settings.tokens_json)
+        text = decode_grid_ctc(log_probs, engine.settings.tokens_json, greedy_text=greedy)
+        conf = float(np.exp(log_probs.max(axis=-1).mean())) if log_probs.size else 0.0
+        return text, min(1.0, conf)
     return engine.infer(vid, adapter=None)
 
 
@@ -110,6 +126,7 @@ def eval_grid(
     *,
     aligned: bool = True,
     beam_size: int = 0,
+    lm: str = "",
 ) -> dict:
     settings = get_settings()
     if beam_size:
@@ -131,7 +148,7 @@ def eval_grid(
             crops = crops_aligned(runner, frames)
         else:
             crops = crops_unaligned(runner, frames)
-        pred, conf = decode_crops(engine, crops)
+        pred, conf = decode_crops(engine, crops, lm=lm)
         golds.append(gold)
         preds.append(pred)
         rows.append(
@@ -150,6 +167,7 @@ def eval_grid(
         "engine": "onnx_vsr",
         "aligned": aligned,
         "beam_size": beam_size,
+        "lm": lm,
         "n": len(rows),
         "wer": corpus_wer(golds, preds),
         "cer": corpus_cer(golds, preds),
@@ -161,7 +179,7 @@ def format_table(result: dict) -> str:
     lines = [
         (
             f"engine={result.get('engine')} aligned={result.get('aligned')} "
-            f"beam={result.get('beam_size')} n={result.get('n')} "
+            f"beam={result.get('beam_size')} lm={result.get('lm') or '-'} n={result.get('n')} "
             f"WER={result.get('wer'):.3f} CER={result.get('cer'):.3f}"
         ),
         f"{'WER':>6} {'CER':>6} {'T':>4}  gold / pred",
@@ -178,8 +196,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--data", type=Path, default=None)
     parser.add_argument("--unaligned", action="store_true")
     parser.add_argument("--beam", type=int, default=0)
+    parser.add_argument(
+        "--lm",
+        default="",
+        choices=["", "grid"],
+        help="Optional language model. 'grid' constrains CTC decode to GRID grammar.",
+    )
     args = parser.parse_args(argv)
-    result = eval_grid(args.n, args.data, aligned=not args.unaligned, beam_size=args.beam)
+    result = eval_grid(
+        args.n,
+        args.data,
+        aligned=not args.unaligned,
+        beam_size=args.beam,
+        lm=args.lm,
+    )
     if not result.get("ok"):
         print(result.get("error") or "eval failed", file=sys.stderr)
         return 2

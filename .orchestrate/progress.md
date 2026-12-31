@@ -4,28 +4,28 @@
 - Orchestrator: parent (takeover 2026-12-31)
 - Executor: this session
 - Verifier: executor (not named)
-- Task: Real-time local lip reader; Auto-AVSR alignment; public GRID eval; live webcam
+- Task: Real-time local lip reader; verify prior claims; lower GRID WER below 0.713
 - Acceptance commands:
   - `pytest -q`
   - `curl -sS http://127.0.0.1:8765/health`
   - `python -m silentspeech.eval_public --n 40`
+  - `python -m silentspeech.eval_public --n 40 --lm grid`
   - `python -m silentspeech --help`
   - `git ls-files data/user data/eval models`
 - Last evidence:
-  - command: `pytest -q` → 78 passed
-  - command: `curl -sS http://127.0.0.1:8765/health`
-  - output: `{"status":"ok","audio":false,"onnx_model":true,"user_checkpoint":true,"vsr_adapter":true,"vsr_adapter_live":false,"live_engine":"onnx_vsr","face_landmarker":true,"face_landmarker_error":null,"window_frames":100,"stride_frames":12,"crop":"avsr_aligned","fps":25.0}`
-  - command: `python -m silentspeech.eval_public --n 40`
-  - output: `engine=onnx_vsr aligned=True beam=0 n=40 WER=0.713 CER=0.499`
-  - unaligned same 40: WER=0.738 CER=0.518
-  - beam 8 aligned: WER=0.713 CER=0.505 (no WER gain; live stays greedy)
-  - live `/api/frame` replay of GRID `bbaf5a`: crop_mode `avsr_aligned`, pred `BI BLUE AND F5 AGAIN` vs gold `bin blue at f five again`
-  - browser live: `audioTracks=0`, `videoTracks=1`, 640px preview, mouth crop JPEG returned. Automated camera did not show a talking face, so on-screen caption stayed empty.
-  - GRID s1 VCD + alignments downloaded from Sheffield official host (research use). 1000 clips local, gitignored.
-  - Server: `scripts/run_server.sh` pid on 8765
+  - prior claim SHA 15d6157 verified; pytest was 78 passed; health onnx_vsr / audio false / avsr_aligned
+  - independent greedy eval: `engine=onnx_vsr aligned=True beam=0 n=40 WER=0.713 CER=0.499`
+  - independent beam-8 eval: `WER=0.713 CER=0.505` (no WER gain)
+  - GRID grammar + CTC: `engine=onnx_vsr aligned=True beam=0 lm=grid n=40 WER=0.163 CER=0.077`
+  - alignment check: FaceLandmarker 4-points vs BlazeFace within ~3 px on GRID s1; 88x88 / 0.421 / 0.165 / 25 fps match Auto-AVSR card
+  - live `/api/frame` replay `bbaf5a`: open `BI BLUE AND F FIVE AGAIN`; GRID LM `BIN BLUE AT F FIVE AGAIN` vs gold `bin blue at f five again`
+  - pytest after change: 83 passed
+  - health: `live_engine=onnx_vsr`, `audio=false`, `lm=""`
+  - browser live: videoTracks=1, audioTracks=0, 640x480; GRID checkbox present and default off. Automated camera did not show a talking face, so caption stayed empty.
 - Open items:
-  - GRID WER ~71% is domain shift vs LRS3 TED training; published 19.1% needs LRS3 + beam + RNN LM
-  - CTC-only ONNX; no language model shipped
-  - High-res GRID (~2.4 GB) skipped: ~9.5 GiB disk free
-  - LRS2/LRS3/LRW official skipped: BBC license form
+  - Open-vocabulary GRID WER remains 0.713 (LRS3 TED vs GRID domain shift)
+  - GRID LM is closed 51-word grammar; live default stays open vocab
+  - Letter/preposition viseme confusions remain even with GRID LM (f/l/s/z vs a/i/h)
+  - Stronger HF Auto-AVSR visual checkpoint is ~1.0 GB custom `AutoVSR` and was not loaded
+  - LRS2/LRS3 official skipped: BBC license form
 - Next command: none

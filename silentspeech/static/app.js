@@ -673,7 +673,11 @@ document.getElementById("btn-live-start").onclick = async () => {
       const res = await fetch(`${API}/api/frame`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ image_b64: b64, session_id: sessionId }),
+        body: JSON.stringify({
+          image_b64: b64,
+          session_id: sessionId,
+          lm: document.getElementById("toggle-grid-lm")?.checked ? "grid" : "",
+        }),
       });
       if (!res.ok) return;
       const data = await res.json();

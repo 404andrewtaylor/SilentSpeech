@@ -46,6 +46,7 @@ class CalibrationUpdate(BaseModel):
 class FramePayload(BaseModel):
     image_b64: str
     session_id: str = "default"
+    lm: str = ""
 
 
 class RecordingPayload(BaseModel):
@@ -114,6 +115,7 @@ def create_app() -> FastAPI:
             "stride_frames": settings.stride_frames,
             "crop": "avsr_aligned",
             "fps": settings.fps,
+            "lm": settings.lm or "",
         }
 
     @app.get("/api/calibration")
@@ -231,7 +233,7 @@ def create_app() -> FastAPI:
             try:
                 dec = sessions.setdefault(body.session_id, StreamingDecoder(settings))
                 dec.push_frame(crop)
-                text, conf, _ = dec.decode_step()
+                text, conf, _ = dec.decode_step(lm=body.lm)
             except Exception:
                 log.exception("VSR decode failed; returning mouth crop anyway")
         return _frame_payload(lf, frame, mouth_b64, mouth_vis, text, conf)
@@ -415,7 +417,7 @@ def create_app() -> FastAPI:
                         if crop is not None:
                             try:
                                 dec.push_frame(crop)
-                                text, conf, _ = dec.decode_step()
+                                text, conf, _ = dec.decode_step(lm=payload.lm)
                             except Exception:
                                 log.exception("VSR decode failed on websocket")
                                 text, conf = "", 0.0

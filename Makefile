@@ -18,5 +18,8 @@ eval-vsr:
 eval-public:
 	python3 -m silentspeech.eval_public --n 40
 
+eval-public-grid-lm:
+	python3 -m silentspeech.eval_public --n 40 --lm grid
+
 run:
 	python3 -m silentspeech

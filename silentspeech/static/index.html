@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>SilentSpeech</title>
-  <link rel="stylesheet" href="/static/styles.css?v=avsr-aligned" />
+  <link rel="stylesheet" href="/static/styles.css?v=grid-lm" />
 </head>
 <body>
   <header>
@@ -84,10 +84,15 @@
     </div>
     <div class="transcript" id="live-text"></div>
     <p class="meta">Confidence: <span id="live-conf">0</span></p>
+    <label class="mode-toggle" for="toggle-grid-lm">
+      <input type="checkbox" id="toggle-grid-lm" />
+      GRID grammar (51-word command sentences only)
+    </label>
+    <p class="hint">Leave GRID grammar off for ordinary speech. Turn it on only when mouthing GRID-style prompts such as “bin blue at f two now”.</p>
     <button type="button" id="btn-live-start">Start</button>
     <button type="button" id="btn-live-stop">Stop</button>
   </section>
 
-  <script src="/static/app.js?v=avsr-aligned"></script>
+  <script src="/static/app.js?v=grid-lm"></script>
 </body>
 </html>

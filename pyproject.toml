@@ -25,6 +25,7 @@ dependencies = [
     "websockets>=12.0",
     "httpx>=0.27",
     "onnxruntime>=1.17",
+    "numba>=0.60",
 ]
 
 [project.optional-dependencies]

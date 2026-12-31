@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     stride_frames: int = 12
     max_vsr_frames: int = 500
     beam_size: int = 0  # 0 = greedy live; eval may override
+    lm: str = ""  # "" = open vocab live; "grid" = GRID grammar CTC
     crop_mode: str = "avsr_aligned"
 
     # MediaPipe Face Mesh outer + inner lip rings. Used to size the lower-face
