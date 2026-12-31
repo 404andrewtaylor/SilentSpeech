@@ -12,10 +12,18 @@
   - `python -m silentspeech.eval_cremad --n 0`
   - `git ls-files data/user data/eval models`
 - Last evidence:
-  - Previous Status: done was dishonest. First-40 GRID is `bin blue...`. RAVDESS 0.156 is two sentences on Actor_01. GRID grammar 0.163 is closed matching. CREMA-D 0.095 is 12 studio sentences. Live webcam WER unmeasured.
+  - pytest: 96 passed
+  - Pushed SHA 354efbcdbcbe0551a5af4cb78f8ca9e4de75ddba
+  - GRID s1 random 40 seed 0 VCD: WER 0.637 CER 0.482 (pool 1000)
+  - GRID s1 random 40 seed 0 HQ: WER 0.608 CER 0.457 (pool 1000)
+  - First-40 GRID remains cherry-picked `bin blue` and is not the headline sample
+  - RAVDESS actor 01: WER 0.156 CER 0.130 (two sentences only)
+  - RAVDESS actor 02: WER 0.186 CER 0.133 (two sentences only)
+  - CREMA-D local neutral clips: 1087 present, 5 missing; full eval not finished
+  - Live webcam WER unmeasured; camera unused
 - Open items:
-  - Honest random GRID 40 gold/pred
-  - RAVDESS actors 01-24 per-actor WER
+  - RAVDESS actors 03-24 per-actor WER
   - CREMA-D full local gold/pred
-  - Open-vocab WER still high on GRID; live webcam WER waits for the user
-- Next command: implement random GRID sampling and per-actor RAVDESS eval
+  - GRID open-vocab WER still ~0.61; greedy emits LRS3-like nonsense
+  - Live webcam WER waits until the user is present
+- Next command: finish RAVDESS 03-24 and CREMA-D full local eval
