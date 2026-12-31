@@ -1,0 +1,2 @@
+Vendored Auto-AVSR / ESPnet visual modules from https://github.com/mpc001/auto_avsr
+Apache License 2.0. Used only to load and fine-tune the public LRS3 visual checkpoint.

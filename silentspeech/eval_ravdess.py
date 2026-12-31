@@ -15,7 +15,7 @@ from pathlib import Path
 
 from silentspeech.config import get_settings
 from silentspeech.eval_public import crops_aligned, decode_crops, format_table, read_video_bgr_25fps
-from silentspeech.inference.onnx_vsr import OnnxVsrEngine
+from silentspeech.inference.engine import load_vsr_engine
 from silentspeech.metrics import cer, corpus_cer, corpus_wer, wer
 from silentspeech.vision.landmarks import FaceLandmarkRunner
 
@@ -53,7 +53,15 @@ def list_ravdess_actors(root: Path) -> list[str]:
     return [a for a in actors if a != "unk"]
 
 
-def eval_ravdess(n: int = 60, root: Path | None = None, *, lm: str = "", actor: str = "") -> dict:
+def eval_ravdess(
+    n: int = 60,
+    root: Path | None = None,
+    *,
+    lm: str = "",
+    actor: str = "",
+    ckpt: Path | None = None,
+    torch_pretrained: bool = False,
+) -> dict:
     settings = get_settings()
     data_root = root or Path("data/eval/ravdess")
     clips = list_ravdess_speech(data_root)
@@ -62,9 +70,9 @@ def eval_ravdess(n: int = 60, root: Path | None = None, *, lm: str = "", actor: 
         clips = [row for row in clips if actor_id_from_clip(row[0], row[2]) == want]
     if n > 0:
         clips = clips[:n]
-    engine = OnnxVsrEngine(settings)
+    engine = load_vsr_engine(settings, ckpt=ckpt, torch_pretrained=torch_pretrained)
     if not engine.available:
-        return {"ok": False, "error": "onnx_unavailable", "rows": []}
+        return {"ok": False, "error": "vsr_unavailable", "rows": []}
     if not clips:
         return {"ok": False, "error": f"no_ravdess_clips:{data_root}", "rows": []}
     runner = FaceLandmarkRunner(settings)
@@ -90,7 +98,7 @@ def eval_ravdess(n: int = 60, root: Path | None = None, *, lm: str = "", actor: 
         )
     return {
         "ok": True,
-        "engine": "onnx_vsr",
+        "engine": getattr(engine, "engine_name", "onnx_vsr"),
         "aligned": True,
         "beam_size": 0,
         "lm": lm,
@@ -150,6 +158,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--data", type=Path, default=None)
     parser.add_argument("--lm", default="", choices=["", "english"])
     parser.add_argument("--actor", default="", help="Score one actor id, e.g. 01")
+    parser.add_argument("--ckpt", type=Path, default=None)
+    parser.add_argument("--torch-pretrained", action="store_true")
     parser.add_argument("--per-actor", action="store_true", help="Score every local actor and print per-actor WER")
     parser.add_argument(
         "--download-missing",
@@ -175,7 +185,14 @@ def main(argv: list[str] | None = None) -> int:
                 from silentspeech.download_eval import download_ravdess
 
                 download_ravdess(data_root, actors=(int(actor),))
-            result = eval_ravdess(0, data_root, lm=args.lm, actor=actor)
+            result = eval_ravdess(
+                0,
+                data_root,
+                lm=args.lm,
+                actor=actor,
+                ckpt=args.ckpt,
+                torch_pretrained=args.torch_pretrained,
+            )
             if not result.get("ok"):
                 print(f"actor {actor} SKIP {result.get('error')}", flush=True)
                 per.append({"actor": actor, "ok": False, "error": result.get("error")})
@@ -210,7 +227,14 @@ def main(argv: list[str] | None = None) -> int:
             flush=True,
         )
         return 0
-    result = eval_ravdess(args.n, args.data, lm=args.lm, actor=args.actor)
+    result = eval_ravdess(
+        args.n,
+        args.data,
+        lm=args.lm,
+        actor=args.actor,
+        ckpt=args.ckpt,
+        torch_pretrained=args.torch_pretrained,
+    )
     if not result.get("ok"):
         print(result.get("error") or "eval failed", file=sys.stderr)
         return 2

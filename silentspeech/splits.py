@@ -1,0 +1,70 @@
+"""Held-out public train/eval splits. Eval clips never appear in train."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from silentspeech.eval_cremad import list_cremad_clips
+from silentspeech.eval_public import list_grid_clips, select_clips
+from silentspeech.eval_ravdess import actor_id_from_clip, list_ravdess_speech
+
+# GRID official eval stays talker s1 random-40 seed 0. Train talker is s2 VCD.
+GRID_EVAL_TALKER = "s1"
+GRID_TRAIN_TALKER = "s2"
+GRID_S2_VAL_N = 40
+GRID_S2_VAL_SEED = 1
+
+# CREMA-D actors 1001-1070 train, 1071-1091 held-out.
+CREMAD_TRAIN_MAX = 1070
+CREMAD_HELDOUT_MIN = 1071
+
+RAVDESS_TRAIN_ACTOR = "01"
+RAVDESS_HELDOUT_ACTOR = "02"
+
+
+def cremad_actor_id(sid: str) -> str:
+    return sid.split("_", 1)[0]
+
+
+def split_cremad(
+    root: Path | None = None,
+) -> tuple[list[tuple[str, str, Path]], list[tuple[str, str, Path]]]:
+    rows = list_cremad_clips(root or Path("data/eval/cremad"))
+    train, held = [], []
+    for row in rows:
+        actor = int(cremad_actor_id(row[0]))
+        if actor <= CREMAD_TRAIN_MAX:
+            train.append(row)
+        elif actor >= CREMAD_HELDOUT_MIN:
+            held.append(row)
+    return train, held
+
+
+def split_ravdess(
+    root: Path | None = None,
+) -> tuple[list[tuple[str, str, Path]], list[tuple[str, str, Path]]]:
+    rows = list_ravdess_speech(root or Path("data/eval/ravdess"))
+    train, held = [], []
+    for row in rows:
+        actor = actor_id_from_clip(row[0], row[2])
+        if actor == RAVDESS_TRAIN_ACTOR:
+            train.append(row)
+        elif actor == RAVDESS_HELDOUT_ACTOR:
+            held.append(row)
+    return train, held
+
+
+def split_grid_s2(
+    root: Path | None = None,
+) -> tuple[list[tuple[str, str, Path]], list[tuple[str, str, Path]]]:
+    data_root = root or Path("data/eval/grid_train")
+    pool = list_grid_clips(data_root, prefer_hq=False)
+    val = select_clips(pool, GRID_S2_VAL_N, sample="random", seed=GRID_S2_VAL_SEED)
+    val_ids = {row[0] for row in val}
+    train = [row for row in pool if row[0] not in val_ids]
+    return train, val
+
+
+def grid_s1_eval_ids(root: Path | None = None, n: int = 40, seed: int = 0) -> set[str]:
+    pool = list_grid_clips(root or Path("data/eval/grid"), prefer_hq=True)
+    return {row[0] for row in select_clips(pool, n, sample="random", seed=seed)}

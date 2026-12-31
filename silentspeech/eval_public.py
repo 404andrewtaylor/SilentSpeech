@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 
 from silentspeech.config import get_settings
-from silentspeech.inference.onnx_vsr import OnnxVsrEngine
+from silentspeech.inference.engine import load_vsr_engine
 from silentspeech.metrics import cer, corpus_cer, corpus_wer, wer
 from silentspeech.vision.align import align_clip_96
 from silentspeech.vision.landmarks import FaceLandmarkRunner
@@ -156,7 +156,7 @@ def crops_unaligned(runner: FaceLandmarkRunner, frames: list[np.ndarray]) -> lis
 
 
 def decode_crops(
-    engine: OnnxVsrEngine,
+    engine,
     crops: list[np.ndarray],
     *,
     lm: str = "",
@@ -201,6 +201,8 @@ def eval_grid(
     prefer_hq: bool = True,
     sample: str = "random",
     seed: int = 0,
+    ckpt: Path | None = None,
+    torch_pretrained: bool = False,
 ) -> dict:
     settings = get_settings()
     if beam_size:
@@ -208,9 +210,9 @@ def eval_grid(
     data_root = root or Path("data/eval/grid")
     pool = list_grid_clips(data_root, prefer_hq=prefer_hq)
     clips = select_clips(pool, n, sample=sample, seed=seed)
-    engine = OnnxVsrEngine(settings)
+    engine = load_vsr_engine(settings, ckpt=ckpt, torch_pretrained=torch_pretrained)
     if not engine.available:
-        return {"ok": False, "error": "onnx_unavailable", "rows": []}
+        return {"ok": False, "error": "vsr_unavailable", "rows": []}
     if not clips:
         return {"ok": False, "error": f"no_grid_clips:{data_root}", "rows": []}
     runner = FaceLandmarkRunner(settings)
@@ -239,7 +241,7 @@ def eval_grid(
         )
     return {
         "ok": True,
-        "engine": "onnx_vsr",
+        "engine": getattr(engine, "engine_name", "onnx_vsr"),
         "aligned": aligned,
         "beam_size": beam_size,
         "lm": lm,
@@ -291,6 +293,8 @@ def main(argv: list[str] | None = None) -> int:
         choices=["", "grid", "english"],
         help="Optional language model. 'grid' is GRID grammar. 'english' is a public 3-gram LM.",
     )
+    parser.add_argument("--ckpt", type=Path, default=None, help="PyTorch VisualCtc checkpoint")
+    parser.add_argument("--torch-pretrained", action="store_true", help="Use fp32 LRS3 PyTorch weights, not int8 ONNX")
     args = parser.parse_args(argv)
     result = eval_grid(
         args.n,
@@ -301,6 +305,8 @@ def main(argv: list[str] | None = None) -> int:
         prefer_hq=not args.vcd,
         sample=args.sample,
         seed=args.seed,
+        ckpt=args.ckpt,
+        torch_pretrained=args.torch_pretrained,
     )
     if not result.get("ok"):
         print(result.get("error") or "eval failed", file=sys.stderr)

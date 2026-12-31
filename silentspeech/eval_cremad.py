@@ -8,7 +8,7 @@ from pathlib import Path
 
 from silentspeech.config import get_settings
 from silentspeech.eval_public import crops_aligned, decode_crops, format_table, read_video_bgr_25fps
-from silentspeech.inference.onnx_vsr import OnnxVsrEngine
+from silentspeech.inference.engine import load_vsr_engine
 from silentspeech.metrics import cer, corpus_cer, corpus_wer, wer
 from silentspeech.vision.landmarks import FaceLandmarkRunner
 
@@ -42,15 +42,27 @@ def list_cremad_clips(root: Path) -> list[tuple[str, str, Path]]:
     return rows
 
 
-def eval_cremad(n: int = 48, root: Path | None = None, *, lm: str = "") -> dict:
+def eval_cremad(
+    n: int = 48,
+    root: Path | None = None,
+    *,
+    lm: str = "",
+    split: str = "all",
+    ckpt: Path | None = None,
+    torch_pretrained: bool = False,
+) -> dict:
     settings = get_settings()
     data_root = root or Path("data/eval/cremad")
     clips = list_cremad_clips(data_root)
+    if split == "heldout":
+        clips = [row for row in clips if int(row[0].split("_", 1)[0]) >= 1071]
+    elif split == "train":
+        clips = [row for row in clips if int(row[0].split("_", 1)[0]) <= 1070]
     if n > 0:
         clips = clips[:n]
-    engine = OnnxVsrEngine(settings)
+    engine = load_vsr_engine(settings, ckpt=ckpt, torch_pretrained=torch_pretrained)
     if not engine.available:
-        return {"ok": False, "error": "onnx_unavailable", "rows": []}
+        return {"ok": False, "error": "vsr_unavailable", "rows": []}
     if not clips:
         return {"ok": False, "error": f"no_cremad_clips:{data_root}", "rows": []}
     runner = FaceLandmarkRunner(settings)
@@ -76,10 +88,11 @@ def eval_cremad(n: int = 48, root: Path | None = None, *, lm: str = "") -> dict:
         )
     return {
         "ok": True,
-        "engine": "onnx_vsr",
+        "engine": getattr(engine, "engine_name", "onnx_vsr"),
         "aligned": True,
         "beam_size": 0,
         "lm": lm,
+        "split": split,
         "n": len(rows),
         "wer": corpus_wer(golds, preds),
         "cer": corpus_cer(golds, preds),
@@ -92,8 +105,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--n", type=int, default=0, help="Clip cap. 0 = all local neutral clips.")
     parser.add_argument("--data", type=Path, default=None)
     parser.add_argument("--lm", default="", choices=["", "english"])
+    parser.add_argument("--split", default="all", choices=["all", "train", "heldout"])
+    parser.add_argument("--ckpt", type=Path, default=None)
+    parser.add_argument("--torch-pretrained", action="store_true")
     args = parser.parse_args(argv)
-    result = eval_cremad(args.n, args.data, lm=args.lm)
+    result = eval_cremad(
+        args.n,
+        args.data,
+        lm=args.lm,
+        split=args.split,
+        ckpt=args.ckpt,
+        torch_pretrained=args.torch_pretrained,
+    )
     if not result.get("ok"):
         print(result.get("error") or "eval failed", file=sys.stderr)
         return 2
