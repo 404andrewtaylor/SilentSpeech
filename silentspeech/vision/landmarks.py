@@ -9,6 +9,7 @@ from typing import Any
 import numpy as np
 
 from silentspeech.config import Settings, get_settings
+from silentspeech.vision.align import LiveAligner
 from silentspeech.vision.roi import (
     MouthRoi,
     crop_mouth_gray,
@@ -35,7 +36,8 @@ class LandmarkFrame:
     detector_ready: bool = True
     detector_error: str | None = None
     mouth_ok: bool = False
-    crop_mode: str | None = None  # "lower_face" | "lips" | "face_lower_third"
+    crop_mode: str | None = None  # "avsr_aligned" | "lower_face" | "lips" | "face_lower_third"
+    aligned_crop: np.ndarray | None = None
     anchors: dict[str, list[float]] | None = None
 
 
@@ -80,6 +82,8 @@ class FaceLandmarkRunner:
         self._smooth_box: tuple[float, float, float] | None = None
         self._init_error: str | None = None
         self._lock = threading.Lock()
+        self._aligner = LiveAligner()
+        self._last_aligned: np.ndarray | None = None
 
     def status(self) -> dict[str, Any]:
         try:
@@ -161,6 +165,8 @@ class FaceLandmarkRunner:
             if not result.face_landmarks:
                 self._smooth_box = None
                 self._prev_mouth_center = None
+                self._aligner.reset()
+                self._last_aligned = None
                 return LandmarkFrame(
                     None,
                     None,
@@ -181,8 +187,12 @@ class FaceLandmarkRunner:
                 roi, self._smooth_box = smooth_mouth_roi(self._smooth_box, roi, w, h)
             else:
                 self._smooth_box = None
+            aligned = self._aligner.push(frame_bgr, arr)
+            self._last_aligned = aligned
+            if aligned is not None:
+                crop_mode = "avsr_aligned"
             stability = self._stability(roi, w, h)
-            mouth_ok = mouth_ok_from_roi(roi)
+            mouth_ok = aligned is not None or mouth_ok_from_roi(roi)
             # Face present if MediaPipe returned landmarks — do not require a 20px mouth.
             return LandmarkFrame(
                 arr,
@@ -195,9 +205,15 @@ class FaceLandmarkRunner:
                 mouth_ok=mouth_ok,
                 crop_mode=crop_mode,
                 anchors=anchors,
+                aligned_crop=aligned,
             )
 
     def mouth_crop(self, frame_bgr: np.ndarray, roi: MouthRoi) -> np.ndarray:
+        if self._last_aligned is not None and self._last_aligned.shape == (
+            self.settings.mouth_size,
+            self.settings.mouth_size,
+        ):
+            return self._last_aligned
         return crop_mouth_gray(frame_bgr, roi, self.settings.mouth_size)
 
     def _stability(self, roi: MouthRoi | None, w: int, h: int) -> float:

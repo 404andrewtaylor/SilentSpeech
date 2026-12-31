@@ -41,7 +41,7 @@ where = ["."]
 include = ["silentspeech*"]
 
 [tool.setuptools.package-data]
-silentspeech = ["static/*", "data/visemes.json"]
+silentspeech = ["static/*", "data/visemes.json", "vision/data/*.npy"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

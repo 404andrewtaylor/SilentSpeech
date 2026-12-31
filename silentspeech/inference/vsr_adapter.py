@@ -45,7 +45,11 @@ def load_adapter_meta(adapter_pt: Path) -> dict:
 
 
 def adapter_use_live(adapter_pt: Path) -> bool:
-    return bool(load_adapter_meta(adapter_pt).get("use_live"))
+    meta = load_adapter_meta(adapter_pt)
+    if not meta.get("use_live"):
+        return False
+    # Adapters trained on the old unaligned 96x96 crop must not run on AVSR patches.
+    return meta.get("crop") == "avsr_aligned"
 
 
 def save_adapter(

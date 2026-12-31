@@ -33,6 +33,8 @@ def test_adapter_use_live_sidecar(tmp_path: Path):
     save_adapter(adapter, path, use_live=False, extra={"pretrained_related": 5, "adapter_related": 3})
     assert adapter_use_live(path) is False
     save_adapter(adapter, path, use_live=True)
+    assert adapter_use_live(path) is False  # missing aligned-crop marker
+    save_adapter(adapter, path, use_live=True, extra={"crop": "avsr_aligned"})
     assert adapter_use_live(path) is True
 
 

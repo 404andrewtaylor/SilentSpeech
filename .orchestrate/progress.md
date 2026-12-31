@@ -1,27 +1,31 @@
 # Orchestrate progress
 
 - Status: done
-- Orchestrator: grok 4.6 high (parent)
-- Executor: cursor-grok-4.6-high
+- Orchestrator: parent (takeover 2026-12-31)
+- Executor: this session
 - Verifier: executor (not named)
-- Task: Live silent lip→text from pretrained VSR, not the 33-card GAP-LSTM
+- Task: Real-time local lip reader; Auto-AVSR alignment; public GRID eval; live webcam
 - Acceptance commands:
-  - `python -m silentspeech.eval_vsr --n 10`
-  - `curl -sS http://127.0.0.1:8765/health`
   - `pytest -q`
-  - `git ls-files data/user models`
+  - `curl -sS http://127.0.0.1:8765/health`
+  - `python -m silentspeech.eval_public --n 40`
+  - `python -m silentspeech --help`
+  - `git ls-files data/user data/eval models`
 - Last evidence:
-  - ONNX `lipread_ctc.int8.onnx` is real Auto-AVSR visual CTC (`LRS3_V_WER19.1` encoder+CTC int8): input `[1,1,T,88,88]`, output `[T,5049]`. Preprocess 96→88 center crop + (x-0.421)/0.165 is correct.
-  - Frozen ONNX on 10 user passages: **5/10** related (strict). Several more are English about the prompt (judge/chose, wind/waves). Not 0/10, not TH.
-  - Walking clip: gold `We were walking where the water was wild and white.` pred `WE WERE WALKING WHEN THE WATER WAS WILD AND WHITE`
-  - LoRA last-layer on frozen ONNX log-probs, 6 epochs, 243 clips: held-in **9/12** vs pretrained **7/12**; same 10-passage table **7/10**. Sidecar `use_live=true`. Live engine `onnx_vsr_adapter`.
-  - command: `pytest -q` → 71 passed
+  - command: `pytest -q` → 78 passed
   - command: `curl -sS http://127.0.0.1:8765/health`
-  - output: `{"status":"ok","audio":false,"onnx_model":true,"user_checkpoint":true,"vsr_adapter":true,"vsr_adapter_live":true,"live_engine":"onnx_vsr_adapter","face_landmarker":true,"face_landmarker_error":null,"window_frames":150,"stride_frames":15}`
-  - launchctl `silentspeech.local` pid 23425 on 8765
-  - command: `git ls-files data/user models` → README/.gitkeep only
-  - SHA: `366e9ce29a40b3db912a879811ea452cf3e5f645` (404andrewtaylor, origin/main)
+  - output: `{"status":"ok","audio":false,"onnx_model":true,"user_checkpoint":true,"vsr_adapter":true,"vsr_adapter_live":false,"live_engine":"onnx_vsr","face_landmarker":true,"face_landmarker_error":null,"window_frames":100,"stride_frames":12,"crop":"avsr_aligned","fps":25.0}`
+  - command: `python -m silentspeech.eval_public --n 40`
+  - output: `engine=onnx_vsr aligned=True beam=0 n=40 WER=0.713 CER=0.499`
+  - unaligned same 40: WER=0.738 CER=0.518
+  - beam 8 aligned: WER=0.713 CER=0.505 (no WER gain; live stays greedy)
+  - live `/api/frame` replay of GRID `bbaf5a`: crop_mode `avsr_aligned`, pred `BI BLUE AND F5 AGAIN` vs gold `bin blue at f five again`
+  - browser live: `audioTracks=0`, `videoTracks=1`, 640px preview, mouth crop JPEG returned. Automated camera did not show a talking face, so on-screen caption stayed empty.
+  - GRID s1 VCD + alignments downloaded from Sheffield official host (research use). 1000 clips local, gitignored.
+  - Server: `scripts/run_server.sh` pid on 8765
 - Open items:
-  - Mouth crop is our MediaPipe lower-face 96×96, not Auto-AVSR's BlazeFace similarity-aligned patch. Domain gap vs voiced LRS3 TED. WER is still high.
-  - Adapter is held-in LoRA on 243 user clips, not a full Conformer fine-tune.
+  - GRID WER ~71% is domain shift vs LRS3 TED training; published 19.1% needs LRS3 + beam + RNN LM
+  - CTC-only ONNX; no language model shipped
+  - High-res GRID (~2.4 GB) skipped: ~9.5 GiB disk free
+  - LRS2/LRS3/LRW official skipped: BBC license form
 - Next command: none

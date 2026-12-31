@@ -39,9 +39,18 @@ models/**
 *.pt
 *.pth
 
+# Public eval media (download locally; never commit)
+data/eval/**
+!data/eval/README.md
+
 # Video / audio captures
 *.mp4
 *.webm
 *.mov
+*.mpg
+*.mpeg
 *.wav
 *.m4a
+
+# Vendored Auto-AVSR mean-face reference (tiny, Apache-2.0)
+!silentspeech/vision/data/20words_mean_face.npy

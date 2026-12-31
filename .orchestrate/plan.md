@@ -1,41 +1,63 @@
 # Orchestrate plan
 
-Orchestrator: grok 4.6 high (parent)
-Executor: cursor-grok-4.6-high
+Orchestrator: parent (takeover 2026-12-31)
+Executor: this session
 Verifier: executor runs acceptance in this session
 
 ## Change
 
-Live was a ~3M GAP-LSTM that memorized 33 viseme cards (`models/user/checkpoint.pt`). That is not the product.
+Ship a local real-time visual-only lip reader on this Mac (M4 Pro, MPS/CPU).
 
-`models/pretrained/lipread_ctc.int8.onnx` **is** real Auto-AVSR visual CTC (`LRS3_V_WER19.1` encoder+CTC, int8): input `[1,1,T,88,88]`, output `[T,5049]` SPM log-probs. Full-clip greedy decode on 10 user passages already yields recognizable English (not 0/10, not only `TH`). Live ignored it whenever the card checkpoint existed.
+Current live path already uses Auto-AVSR visual CTC int8 ONNX (`LRS3_V_WER19.1`), not the 33-card LSTM. The remaining accuracy killer is preprocess: live crops a MediaPipe lower-face 96×96 patch, then center-crops to 88×88. Auto-AVSR training (and the ONNX model card) requires:
 
-### Fix
+25 fps → BlazeFace-style keypoints (right eye, left eye, nose tip, mouth centre) → interpolate misses → ±6-frame smooth → similarity transform onto `20words_mean_face.npy` (256×256) → 96×96 mouth patch → grayscale → centre-crop 88×88 → `(x/255 − 0.421) / 0.165`.
 
-1. Live default = pretrained ONNX VSR. Do not load `checkpoint.pt` LipCTC when ONNX is available.
-2. Live window = native T, cap 150 frames (6 s). Do **not** interpolate up to 75 card length.
-3. Optional last-layer LoRA on frozen ONNX log-probs (`models/user/vsr_adapter.pt`). Enable live only if passage related ≥ pretrained; otherwise keep pretrained live.
-4. `python -m silentspeech.eval_vsr` prints gold vs pred for ≥10 passages.
+Live UI currently posts frames every 200 ms (~5 fps). The model card reports a sharp WER jump below 25 fps.
+
+The LoRA adapter was trained on the old unaligned user crops. After alignment changes, do not apply it live unless a new eval says it helps.
+
+## Architecture
+
+- Detector: existing MediaPipe Face Landmarker (478 pts). Map to Auto-AVSR’s 4 stable points.
+- Aligner: `silentspeech.vision.align` matching `mpc001/auto_avsr` `preparation/detectors/mediapipe/video_process.py`.
+- Model: keep `models/pretrained/lipread_ctc.int8.onnx` (already on disk, CPU ORT, ~375 ms / 150 frames).
+- Decode: greedy CTC live; top-k prefix beam for offline eval if it lowers WER without missing the latency budget.
+- Live: sliding window, stride decode, webcam, `audio: false`.
+- Adaptation: skip 243-clip overfit unless public-eval WER improves. Do not destroy the pretrained model.
+- Fallback LipCTC only if ONNX is missing.
+
+## Data sources (legal)
+
+- GRID audiovisual corpus, University of Sheffield: “freely available for research use.” Download one talker VCD zip + alignments (~423 MB) from `https://spandh.dcs.shef.ac.uk/gridcorpus/`. Zenodo mirror is CC BY 4.0.
+- Skip LRS2/LRS3 official (BBC license form). Skip unofficial LRS3 HF mirrors.
+- Skip LRW (BBC form). Skip CREMA-D GitHub VideoFlash (LFS pointers, 131-byte stubs).
+- Do not scrape YouTube/TikTok of private people.
+- Eval clips stay in gitignored `data/eval/`. Never commit user webcam, mouth crops, or weights.
 
 ## Acceptance checks (must run in this session)
 
 ```bash
-python -m silentspeech.eval_vsr --n 10
-curl -sS http://127.0.0.1:8765/health
 pytest -q
-git ls-files data/user models
+curl -sS http://127.0.0.1:8765/health
+python -m silentspeech.eval_public --n 40
+python -m silentspeech --help
+git ls-files data/user data/eval models
 git log -1 --format='%H %an %ae %s'
 ```
 
 Pass:
 
-- ≥10 passage clips: recognizable English related to the prompt on **several** (not 0/10, not only TH)
-- `/health` audio false; live_engine is onnx_vsr (adapter only if it helped)
-- launchctl `silentspeech.local` on 8765 stays up
-- pytest for the new inference path
-- CODE only on origin (404andrewtaylor, no Cursor coauthor, no data/user, no large weights)
+- pytest passes
+- `/health` 200, `audio` false, `live_engine` starts with `onnx_vsr`
+- Offline eval on public GRID clips: gold vs pred table + WER/CER (honest numbers)
+- Live path uses Auto-AVSR ONNX, not the 33-card LSTM
+- Public remote; no user media in `git ls-files`
+- README run instructions work (`--help` or dry start)
+- Server stays up on 8765
 
 ## Re-plan if
 
-- ONNX is wrong architecture / garbage on passages after correct preprocess → download PyTorch Auto-AVSR (`Amanvir/LRS3_V_WER19.1`) or another published VSR. Do not go back to the 33-card toy.
-- Mac cannot run Conformer/ONNX → write failed command output in progress.md.
+- ONNX cannot run on this Mac after a real load attempt
+- GRID download is blocked
+- Aligned GRID WER is worse than unaligned by a large margin (then inspect crop visually / numerically)
+- Real-time FPS too low — then shorten window, increase stride, or keep greedy decode

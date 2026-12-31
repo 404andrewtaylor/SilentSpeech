@@ -92,9 +92,9 @@ def test_sliding_window_starts_short_and_long():
 
 def test_default_window_is_sentence_length():
     s = Settings()
-    assert s.window_frames == 150
-    assert s.stride_frames == 15
-    assert min_decode_frames(150) == 25
+    assert s.window_frames == 100
+    assert s.stride_frames == 12
+    assert min_decode_frames(100) == 25
 
 
 def test_decode_step_keeps_native_frame_count(tmp_path: Path):

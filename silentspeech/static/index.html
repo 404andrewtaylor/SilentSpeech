@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>SilentSpeech</title>
-  <link rel="stylesheet" href="/static/styles.css?v=lower-face-overlay" />
+  <link rel="stylesheet" href="/static/styles.css?v=avsr-aligned" />
 </head>
 <body>
   <header>
@@ -12,12 +12,12 @@
     <p class="tagline">Lips → text. No microphone. No audio.</p>
   </header>
   <nav class="tabs">
-    <button type="button" data-tab="record" class="active">Record for training</button>
+    <button type="button" data-tab="live" class="active">Live read</button>
     <button type="button" data-tab="calibrate">Calibrate</button>
-    <button type="button" data-tab="live">Live read</button>
+    <button type="button" data-tab="record">Record</button>
   </nav>
 
-  <section id="panel-record" class="panel active">
+  <section id="panel-record" class="panel">
     <label class="mode-toggle" for="toggle-classic-cards">
       <input type="checkbox" id="toggle-classic-cards" />
       Classic cards
@@ -72,7 +72,7 @@
     <p id="cal-status"></p>
   </section>
 
-  <section id="panel-live" class="panel">
+  <section id="panel-live" class="panel active">
     <div class="row">
       <div class="video-wrap">
         <video id="cam-live" playsinline muted></video>
@@ -88,6 +88,6 @@
     <button type="button" id="btn-live-stop">Stop</button>
   </section>
 
-  <script src="/static/app.js?v=lower-face-overlay"></script>
+  <script src="/static/app.js?v=avsr-aligned"></script>
 </body>
 </html>

@@ -112,6 +112,8 @@ def create_app() -> FastAPI:
             "face_landmarker_error": vision["error"],
             "window_frames": settings.window_frames,
             "stride_frames": settings.stride_frames,
+            "crop": "avsr_aligned",
+            "fps": settings.fps,
         }
 
     @app.get("/api/calibration")
@@ -214,9 +216,13 @@ def create_app() -> FastAPI:
         mouth_b64 = None
         mouth_vis = 0.0
         crop = None
-        if lf.roi is not None:
-            mouth_vis = mouth_visibility_from_roi(lf.roi.width, lf.roi.height)
+        if lf.aligned_crop is not None:
+            crop = lf.aligned_crop
+        elif lf.roi is not None:
             crop = landmarks.mouth_crop(frame, lf.roi)
+        if crop is not None:
+            if lf.roi is not None:
+                mouth_vis = mouth_visibility_from_roi(lf.roi.width, lf.roi.height)
             _, buf = cv2.imencode(".jpg", crop)
             mouth_b64 = base64.b64encode(buf).decode("ascii")
         text, conf = "", 0.0
@@ -247,9 +253,13 @@ def create_app() -> FastAPI:
             if not lf.detector_ready:
                 detector_ready = False
                 detector_error = lf.detector_error
-            if lf.roi is None or not lf.mouth_ok:
+            if not lf.mouth_ok:
                 continue
-            crop = landmarks.mouth_crop(frame, lf.roi)
+            crop = lf.aligned_crop
+            if crop is None and lf.roi is not None:
+                crop = landmarks.mouth_crop(frame, lf.roi)
+            if crop is None:
+                continue
             if crop.ndim != 2 or crop.shape != (settings.mouth_size, settings.mouth_size):
                 continue
             mouths.append(crop)
@@ -343,9 +353,11 @@ def create_app() -> FastAPI:
             last_lf = lf
             last_frame = frame
             crop = None
-            if lf.roi is not None and lf.mouth_ok:
-                crop = landmarks.mouth_crop(frame, lf.roi)
-                if crop.ndim != 2 or crop.shape != (settings.mouth_size, settings.mouth_size):
+            if lf.mouth_ok:
+                crop = lf.aligned_crop
+                if crop is None and lf.roi is not None:
+                    crop = landmarks.mouth_crop(frame, lf.roi)
+                if crop is None or crop.ndim != 2 or crop.shape != (settings.mouth_size, settings.mouth_size):
                     crop = None
             session.add_frame(item.t_ms, crop, lf.face_in_frame, lf.mouth_ok and crop is not None)
         fh, fw = (last_frame.shape[0], last_frame.shape[1]) if last_frame is not None else (0, 0)
@@ -395,10 +407,12 @@ def create_app() -> FastAPI:
                     raw = base64.b64decode(payload.image_b64.split(",")[-1])
                     arr = np.frombuffer(raw, dtype=np.uint8)
                     frame = cv2.imdecode(arr, cv2.IMREAD_COLOR)
-                    if frame is not None and landmarks.process_bgr(frame).roi is not None:
+                    if frame is not None:
                         lf = landmarks.process_bgr(frame)
-                        if lf.roi:
+                        crop = lf.aligned_crop
+                        if crop is None and lf.roi is not None:
                             crop = landmarks.mouth_crop(frame, lf.roi)
+                        if crop is not None:
                             try:
                                 dec.push_frame(crop)
                                 text, conf, _ = dec.decode_step()

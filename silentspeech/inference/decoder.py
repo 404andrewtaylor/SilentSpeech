@@ -38,22 +38,29 @@ def _logsumexp(a: float, b: float) -> float:
     return a + math.log1p(math.exp(b - a))
 
 
-def beam_ctc(log_probs, blank: int = 0, beam_size: int = 8) -> list[int]:
-    """Prefix beam search. log_probs: (T, C). Same blank/collapse rules as greedy."""
+def beam_ctc(log_probs, blank: int = 0, beam_size: int = 8, topk: int = 16) -> list[int]:
+    """Prefix beam search. log_probs: (T, C). Same blank/collapse rules as greedy.
+
+    Only the top-k classes at each frame are expanded so a 5049-way CTC head
+    stays usable on CPU.
+    """
+    import numpy as np
+
     log_probs = _as_numpy(log_probs)
     t_steps, n_classes = log_probs.shape
     neg_inf = -1e30
+    k = max(1, min(int(topk), n_classes))
     beam: dict[tuple[int, ...], tuple[float, float]] = {(): (0.0, neg_inf)}
     for t in range(t_steps):
         lp = log_probs[t]
+        cand = np.argpartition(lp, -k)[-k:]
+        classes = [int(c) for c in cand if int(c) != blank]
         nxt: dict[tuple[int, ...], tuple[float, float]] = {}
         for prefix, (p_b, p_nb) in beam.items():
             p_tot = _logsumexp(p_b, p_nb)
             b0, n0 = nxt.get(prefix, (neg_inf, neg_inf))
             nxt[prefix] = (_logsumexp(b0, p_tot + float(lp[blank])), n0)
-            for c in range(n_classes):
-                if c == blank:
-                    continue
+            for c in classes:
                 ext = prefix + (c,)
                 if prefix and prefix[-1] == c:
                     b1, n1 = nxt.get(ext, (neg_inf, neg_inf))

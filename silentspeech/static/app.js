@@ -9,6 +9,7 @@ const ROI_FRESH_MS = 280;
 
 let stream = null;
 let liveTimer = null;
+let liveBusy = false;
 let sessionId = "web-" + Math.random().toString(36).slice(2);
 let visemeData = null;
 let recordPrompts = [];
@@ -664,22 +665,28 @@ document.getElementById("btn-live-start").onclick = async () => {
   await fetch(`${API}/api/session/${sessionId}/reset`, { method: "POST" });
   if (liveTimer) clearInterval(liveTimer);
   liveTimer = setInterval(async () => {
+    if (liveBusy) return;
     const b64 = captureFrame(video);
     if (!b64) return;
-    const res = await fetch(`${API}/api/frame`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ image_b64: b64, session_id: sessionId }),
-    });
-    if (!res.ok) return;
-    const data = await res.json();
-    document.getElementById("live-text").textContent = data.text || "…";
-    document.getElementById("live-conf").textContent = (data.confidence || 0).toFixed(2);
-    applyRoiFromFrame(data);
-    if (data.mouth_crop_b64) {
-      document.getElementById("mouth-crop").src = `data:image/jpeg;base64,${data.mouth_crop_b64}`;
+    liveBusy = true;
+    try {
+      const res = await fetch(`${API}/api/frame`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ image_b64: b64, session_id: sessionId }),
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      document.getElementById("live-text").textContent = data.text || "…";
+      document.getElementById("live-conf").textContent = (data.confidence || 0).toFixed(2);
+      applyRoiFromFrame(data);
+      if (data.mouth_crop_b64) {
+        document.getElementById("mouth-crop").src = `data:image/jpeg;base64,${data.mouth_crop_b64}`;
+      }
+    } finally {
+      liveBusy = false;
     }
-  }, 200);
+  }, FRAME_MS);
 };
 
 document.getElementById("btn-live-stop").onclick = () => {
@@ -976,7 +983,7 @@ document.addEventListener("keydown", (e) => {
   document.getElementById("btn-record-start").click();
 });
 
-const initialTab = new URLSearchParams(location.search).get("tab") || "record";
+const initialTab = new URLSearchParams(location.search).get("tab") || "live";
 paintMouthLoop();
 loadVisemes()
   .then(restoreRecordProgress)

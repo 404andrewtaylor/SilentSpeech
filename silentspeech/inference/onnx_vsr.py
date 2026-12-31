@@ -71,7 +71,13 @@ class OnnxVsrEngine:
         if log_probs is None:
             return "", 0.0
         arr = apply_adapter_numpy(log_probs, adapter) if adapter is not None else log_probs
-        ids = greedy_ctc(arr)
+        beam = int(getattr(self.settings, "beam_size", 0) or 0)
+        if beam and beam > 1:
+            from silentspeech.inference.decoder import beam_ctc
+
+            ids = beam_ctc(arr, beam_size=beam)
+        else:
+            ids = greedy_ctc(arr)
         conf = float(np.exp(arr.max(axis=-1).mean())) if arr.size else 0.0
         text = ""
         tokens = self.settings.tokens_json

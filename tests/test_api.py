@@ -22,8 +22,10 @@ def test_health_and_calibration():
     assert r.status_code == 200
     data = r.json()
     assert data["audio"] is False
-    assert data["window_frames"] == 150
-    assert data["stride_frames"] == 15
+    assert data["window_frames"] == 100
+    assert data["stride_frames"] == 12
+    assert data["crop"] == "avsr_aligned"
+    assert data["audio"] is False
     assert data["live_engine"] in {"onnx_vsr", "onnx_vsr_adapter", "lip_ctc", "lip_ctc_untrained"}
     if Path("models/pretrained/lipread_ctc.int8.onnx").is_file():
         assert data["live_engine"].startswith("onnx_vsr")
@@ -64,6 +66,9 @@ def test_no_audio_in_frontend():
     js = (Path(__file__).resolve().parents[1] / "silentspeech" / "static" / "app.js").read_text()
     assert "audio: false" in js
     assert "audio: true" not in js
+    assert "FRAME_MS" in js
+    html = (Path(__file__).resolve().parents[1] / "silentspeech" / "static" / "index.html").read_text()
+    assert "Live read" in html
 
 
 def test_recording_rejects_blank_frames():

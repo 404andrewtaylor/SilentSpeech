@@ -21,10 +21,12 @@ class Settings(BaseSettings):
     crop_size: int = 88
     fps: float = 25.0
     # Auto-AVSR visual CTC is variable-T (max 500). Live uses a trailing native
-    # window (~6s), not the 75-frame viseme-card interpolator.
-    window_frames: int = 150
-    stride_frames: int = 15
+    # window (~4s at 25 fps). 150-frame CPU decode is ~375 ms on this Mac.
+    window_frames: int = 100
+    stride_frames: int = 12
     max_vsr_frames: int = 500
+    beam_size: int = 0  # 0 = greedy live; eval may override
+    crop_mode: str = "avsr_aligned"
 
     # MediaPipe Face Mesh outer + inner lip rings. Used to size the lower-face
     # window when they agree with the eye–nose–chin frame; crop position is

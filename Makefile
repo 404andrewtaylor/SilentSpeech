@@ -1,4 +1,4 @@
-.PHONY: download-model install test run eval-vsr
+.PHONY: download-model download-eval install test run eval-vsr eval-public
 
 install:
 	python3 -m pip install -e ".[dev]"
@@ -9,8 +9,14 @@ download-model:
 test:
 	pytest -q
 
+download-eval:
+	python3 -m silentspeech.download_eval
+
 eval-vsr:
 	python3 -m silentspeech.eval_vsr --n 10
+
+eval-public:
+	python3 -m silentspeech.eval_public --n 40
 
 run:
 	python3 -m silentspeech

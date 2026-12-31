@@ -2,11 +2,14 @@
 
 Local **visual-only** lip reading: webcam → text. **No microphone, no audio capture, no audio processing.**
 
+Live decode uses pretrained **Auto-AVSR visual CTC** (LRS3, int8 ONNX) with Auto-AVSR mouth alignment: MediaPipe keypoints → similarity transform onto the 20-word mean face → 96×96 mouth patch → 88×88 crop. The old 33-card GAP-LSTM is not the live engine.
+
 ## Requirements
 
 - Python 3.11+
-- macOS (MPS) or CPU
+- macOS (Apple Silicon MPS/CPU) or CPU
 - Webcam (for live use)
+- ~1 GB disk for the ONNX weights + a GRID eval talker
 
 ## Install
 
@@ -16,21 +19,21 @@ source .venv/bin/activate
 pip install -e ".[dev]"
 ```
 
-Optional pretrained lip-reading weights (~203 MB, research/non-commercial LRS3 terms):
+Pretrained lip-reading weights (~203 MB, LRS3 research / non-commercial terms):
 
 ```bash
 make download-model
 # or: python3 -m silentspeech.download_model
 ```
 
-Live decode uses that **pretrained visual CTC**, not the small GAP-LSTM that overfit 33 viseme cards. Optional last-layer LoRA lives at `models/user/vsr_adapter.pt` and is applied only if it does not hurt sentence decode:
+Public eval clips (GRID talker s1, University of Sheffield research release, ~423 MB):
 
 ```bash
-python3 -m silentspeech.train_vsr --data data/user
-python3 -m silentspeech.eval_vsr --n 10
+make download-eval
+# or: python3 -m silentspeech.download_eval
 ```
 
-Without downloaded weights, live falls back to an untrained CTC head (low confidence, no fake sentences).
+GRID is freely available for research use. LRS2/LRS3/LRW official releases need a BBC license form and are not downloaded here.
 
 ## Run
 
@@ -41,14 +44,23 @@ python3 -m silentspeech
 
 CLI options: `python3 -m silentspeech --help`
 
+Detached local server: `scripts/run_server.sh`
+
 ## Flow
 
-1. **Calibrate** — face framing, lighting, landmark stability, silent viseme prompts.
-2. **Live read** — preview, mouth crop, streaming partial/final text (start/stop).
-3. **Record** (when ready) — on-screen prompts, video-only samples under `data/user/` (gitignored).
-4. **Adapt** — `python3 -m silentspeech.train_vsr --data data/user` (LoRA on frozen Auto-AVSR; pretrained stays live if adaptation hurts)
+1. **Live read** — webcam preview, Auto-AVSR aligned mouth crop, streaming captions. Start/stop. Target ~25 fps capture.
+2. **Calibrate** — face framing, lighting, landmark stability, silent viseme prompts.
+3. **Record** (optional) — on-screen prompts, video-only samples under `data/user/` (gitignored). New recordings store aligned 96×96 crops.
 
-Checkpoints / adapter: `models/user/` (gitignored)
+## Eval
+
+```bash
+python3 -m silentspeech.eval_public --n 40
+python3 -m silentspeech.eval_public --n 40 --beam 8
+python3 -m silentspeech.eval_public --n 10 --unaligned   # old lower-face crop, for comparison
+```
+
+Prints gold vs prediction plus corpus WER/CER. GRID sentences are a different domain from LRS3 TED talks, so WER is expected to be worse than the published LRS3 19.1% (that number also uses beam search + an RNN language model). This ONNX file is the encoder + CTC head only.
 
 ## Audio policy
 
@@ -63,4 +75,4 @@ pytest -q
 
 ## License
 
-MIT for this application code. Pretrained Auto-AVSR-derived weights carry LRS3/BBC research terms — not for commercial use.
+MIT for this application code. Pretrained Auto-AVSR-derived weights carry LRS3/BBC research terms — not for commercial use. GRID eval video stays local and is not part of this repository.
