@@ -206,3 +206,45 @@ button.secondary {
 }
 button:disabled { opacity: 0.5; cursor: not-allowed; }
 .hint { opacity: 0.85; }
+.camera-global {
+  font-size: 0.95rem;
+  font-weight: 600;
+  margin: 0.35rem 0 0;
+  padding: 0.35rem 0.65rem;
+  border-radius: 6px;
+  display: inline-block;
+}
+.camera-global.off {
+  background: #2a3644;
+  color: #9aa8b8;
+  border: 1px solid #3a4a5c;
+}
+.camera-global.on {
+  background: rgba(61, 214, 140, 0.15);
+  color: var(--ok);
+  border: 1px solid var(--ok);
+}
+.camera-panel-state {
+  font-weight: 600;
+  margin: 0 0 0.5rem;
+}
+.camera-panel-state.off { color: #9aa8b8; }
+.camera-panel-state.on { color: var(--ok); }
+.video-wrap.camera-idle .camera-off-overlay {
+  display: flex;
+}
+.video-wrap:not(.camera-idle) .camera-off-overlay {
+  display: none;
+}
+.camera-off-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.72);
+  color: #9aa8b8;
+  font-size: 1.1rem;
+  font-weight: 600;
+  pointer-events: none;
+}

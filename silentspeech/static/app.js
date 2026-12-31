@@ -31,6 +31,9 @@ let recordMode = "passage";
 let recordPassage = null;
 let passageAbort = false;
 let passageRunning = false;
+let calCameraEnabled = false;
+let recordCameraEnabled = false;
+let liveCameraActive = false;
 
 function captureDurationSec(text) {
   const words = (text || "").trim().split(/\s+/).filter(Boolean).length || 1;
@@ -54,7 +57,65 @@ async function getCamera(videoEl) {
     videoEl.srcObject = stream;
     await videoEl.play();
   }
+  refreshCameraUi();
   return stream;
+}
+
+function stopCameraTracks() {
+  if (stream) {
+    stream.getTracks().forEach((t) => t.stop());
+    stream = null;
+  }
+  for (const id of ["cam-cal", "cam-rec", "cam-live"]) {
+    const v = document.getElementById(id);
+    if (v) v.srcObject = null;
+  }
+}
+
+function releaseCameraIfIdle() {
+  if (liveTimer) return;
+  if (liveCameraActive) return;
+  if (calCameraEnabled || recordCameraEnabled) return;
+  stopCameraTracks();
+  refreshCameraUi();
+}
+
+function setPanelCameraLive(key, on) {
+  const wrap = document.querySelector(`[data-camera-wrap="${key}"]`);
+  if (wrap) wrap.classList.toggle("camera-idle", !on);
+}
+
+function refreshCameraUi() {
+  const anyOn = !!stream && (calCameraEnabled || recordCameraEnabled || liveCameraActive);
+  const global = document.getElementById("global-camera-state");
+  if (global) {
+    global.classList.toggle("off", !anyOn);
+    global.classList.toggle("on", anyOn);
+    global.textContent = anyOn ? "Camera: on" : "Camera: off";
+  }
+  const panels = [
+    ["rec", recordCameraEnabled && !!stream, "Camera: off", "Camera: on"],
+    ["cal", calCameraEnabled && !!stream, "Camera: off", "Camera: on"],
+    [
+      "live",
+      liveCameraActive && !!stream,
+      "Camera: off — press Start to turn on",
+      "Camera: on — live",
+    ],
+  ];
+  for (const [key, on, offText, onText] of panels) {
+    const el = document.getElementById(`camera-state-${key}`);
+    if (el) {
+      el.classList.toggle("off", !on);
+      el.classList.toggle("on", on);
+      el.textContent = on ? onText : offText;
+    }
+    setPanelCameraLive(key, on);
+  }
+  const btnRec = document.getElementById("btn-enable-cam-rec");
+  const btnCal = document.getElementById("btn-enable-cam-cal");
+  if (btnRec) btnRec.hidden = recordCameraEnabled && !!stream;
+  if (btnCal) btnCal.hidden = calCameraEnabled && !!stream;
 }
 
 function captureFrame(videoEl) {
@@ -477,8 +538,7 @@ function setTab(name) {
   document.querySelectorAll(".panel").forEach((p) => {
     p.classList.toggle("active", p.id === `panel-${name}`);
   });
-  if (name === "calibrate") startCalLoop();
-  if (name === "record") startRecordPreview();
+  refreshCameraUi();
 }
 
 document.querySelectorAll(".tabs button").forEach((btn) => {
@@ -554,14 +614,10 @@ function updateCalChecklist(metrics) {
 
 async function startCalLoop() {
   const video = document.getElementById("cam-cal");
-  try {
-    await getCamera(video);
-  } catch (_) {
-    document.getElementById("cal-status").textContent = "Camera blocked — allow video (no mic).";
-    return;
-  }
+  if (!calCameraEnabled || !stream) return;
   if (calTimer) return;
   calTimer = setInterval(async () => {
+    if (!document.getElementById("panel-calibrate").classList.contains("active")) return;
     const b64 = captureFrame(video);
     if (!b64) return;
     const res = await fetch(`${API}/api/frame`, {
@@ -578,6 +634,7 @@ async function startCalLoop() {
 
 async function startRecordPreview() {
   const video = document.getElementById("cam-rec");
+  if (!recordCameraEnabled || !stream) return;
   try {
     const health = await fetch(`${API}/health`).then((r) => r.json());
     if (health && health.face_landmarker === false) {
@@ -589,14 +646,6 @@ async function startRecordPreview() {
     }
   } catch (_) {
     /* health is optional; frame loop reports detector errors */
-  }
-  try {
-    await getCamera(video);
-  } catch (_) {
-    setFaceStatus("err", "Camera off — allow video (no microphone)");
-    document.getElementById("record-status").textContent =
-      "Camera blocked — allow video (no microphone).";
-    return;
   }
   if (recordPreviewTimer) return;
   recordPreviewTimer = setInterval(async () => {
@@ -627,6 +676,47 @@ async function startRecordPreview() {
     }
   }, 150);
 }
+
+async function enableCalCamera() {
+  const video = document.getElementById("cam-cal");
+  const status = document.getElementById("cal-status");
+  try {
+    await getCamera(video);
+    calCameraEnabled = true;
+    refreshCameraUi();
+    if (status) status.textContent = "";
+    await startCalLoop();
+  } catch (_) {
+    calCameraEnabled = false;
+    refreshCameraUi();
+    if (status) status.textContent = "Camera blocked — allow video (no mic).";
+  }
+}
+
+async function enableRecordCamera() {
+  const video = document.getElementById("cam-rec");
+  try {
+    await getCamera(video);
+    recordCameraEnabled = true;
+    refreshCameraUi();
+    setFaceStatus("warn", "Waiting for camera frame…");
+    document.getElementById("record-status").textContent = "";
+    await startRecordPreview();
+  } catch (_) {
+    recordCameraEnabled = false;
+    refreshCameraUi();
+    setFaceStatus("err", "Camera off — allow video (no microphone)");
+    document.getElementById("record-status").textContent =
+      "Camera blocked — allow video (no microphone).";
+  }
+}
+
+document.getElementById("btn-enable-cam-cal").onclick = () => {
+  enableCalCamera();
+};
+document.getElementById("btn-enable-cam-rec").onclick = () => {
+  enableRecordCamera();
+};
 
 document.getElementById("btn-save-cal").onclick = async () => {
   const video = document.getElementById("cam-cal");
@@ -661,7 +751,17 @@ document.getElementById("btn-save-cal").onclick = async () => {
 
 document.getElementById("btn-live-start").onclick = async () => {
   const video = document.getElementById("cam-live");
-  await getCamera(video);
+  try {
+    await getCamera(video);
+  } catch (_) {
+    liveCameraActive = false;
+    refreshCameraUi();
+    document.getElementById("live-text").textContent =
+      "Camera blocked — allow video (no microphone).";
+    return;
+  }
+  liveCameraActive = true;
+  refreshCameraUi();
   await fetch(`${API}/api/session/${sessionId}/reset`, { method: "POST" });
   if (liveTimer) clearInterval(liveTimer);
   liveTimer = setInterval(async () => {
@@ -696,6 +796,9 @@ document.getElementById("btn-live-start").onclick = async () => {
 document.getElementById("btn-live-stop").onclick = () => {
   if (liveTimer) clearInterval(liveTimer);
   liveTimer = null;
+  liveCameraActive = false;
+  releaseCameraIfIdle();
+  refreshCameraUi();
 };
 
 function skipCurrentPrompt() {
@@ -718,6 +821,11 @@ document.getElementById("btn-record-skip").onclick = skipCurrentPrompt;
 document.getElementById("toggle-classic-cards").onchange = applyRecordMode;
 
 function requireFaceToStart() {
+  if (!recordCameraEnabled || !stream) {
+    document.getElementById("record-status").textContent =
+      "Click Enable camera, wait for the green face light, then press Start.";
+    return false;
+  }
   if (lastFaceOk) return true;
   document.getElementById("record-status").textContent =
     "Wait until the face light is green, then press Space.";
@@ -752,11 +860,9 @@ async function startClassicCapture() {
     return;
   }
   const video = document.getElementById("cam-rec");
-  try {
-    await getCamera(video);
-  } catch (_) {
+  if (!recordCameraEnabled || !stream) {
     document.getElementById("record-status").textContent =
-      "Camera blocked — allow video (no microphone).";
+      "Click Enable camera before recording.";
     return;
   }
   recordBusy = true;
@@ -826,11 +932,9 @@ async function startPassageCapture() {
     return;
   }
   const video = document.getElementById("cam-rec");
-  try {
-    await getCamera(video);
-  } catch (_) {
+  if (!recordCameraEnabled || !stream) {
     document.getElementById("record-status").textContent =
-      "Camera blocked — allow video (no microphone).";
+      "Click Enable camera before recording.";
     return;
   }
   recordBusy = true;
@@ -988,6 +1092,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 const initialTab = new URLSearchParams(location.search).get("tab") || "live";
+refreshCameraUi();
 paintMouthLoop();
 loadVisemes()
   .then(restoreRecordProgress)

@@ -73,6 +73,13 @@ def test_frontend_video_only_and_scaled_capture():
     assert "mapNativeRectToDisplay" in js
     assert "devicePixelRatio" in js
     assert "record-face-status" in html
+    assert "btn-enable-cam-rec" in html
+    assert "btn-enable-cam-cal" in html
+    assert "global-camera-state" in html
+    assert 'if (name === "calibrate") startCalLoop()' not in js
+    assert 'if (name === "record") startRecordPreview()' not in js
+    assert "enableRecordCamera" in js
+    assert "enableCalCamera" in js
     assert "overlay-rec" in html
     assert "Mouth locked" in js
     assert "Face detector not loaded" in js

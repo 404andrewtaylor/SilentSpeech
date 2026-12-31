@@ -4,12 +4,13 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>SilentSpeech</title>
-  <link rel="stylesheet" href="/static/styles.css?v=grid-lm" />
+  <link rel="stylesheet" href="/static/styles.css?v=camera-gate" />
 </head>
 <body>
   <header>
     <h1>SilentSpeech</h1>
     <p class="tagline">Lips → text. No microphone. No audio.</p>
+    <p id="global-camera-state" class="camera-global off" aria-live="polite">Camera: off</p>
   </header>
   <nav class="tabs">
     <button type="button" data-tab="live" class="active">Live read</button>
@@ -35,11 +36,14 @@
     </div>
     <p id="record-face-status" class="face-status" aria-live="polite">
       <span class="face-dot" aria-hidden="true"></span>
-      <span id="record-face-status-text">Checking camera…</span>
+      <span id="record-face-status-text">Camera off — click Enable camera below</span>
     </p>
     <div id="record-countdown" class="record-countdown" aria-live="polite"></div>
     <div class="record-stage">
-      <div class="video-wrap record-cam">
+      <p class="camera-panel-state off" id="camera-state-rec" aria-live="polite">Camera: off</p>
+      <button type="button" id="btn-enable-cam-rec">Enable camera</button>
+      <div class="video-wrap record-cam camera-idle" data-camera-wrap="rec">
+        <div class="camera-off-overlay" aria-hidden="true">Camera off</div>
         <video id="cam-rec" playsinline muted></video>
         <canvas id="overlay-rec" class="overlay" aria-hidden="true"></canvas>
         <div class="video-wrap small record-mouth">
@@ -59,7 +63,10 @@
   </section>
 
   <section id="panel-calibrate" class="panel">
-    <div class="video-wrap record-cam">
+    <p class="camera-panel-state off" id="camera-state-cal" aria-live="polite">Camera: off</p>
+    <button type="button" id="btn-enable-cam-cal">Enable camera</button>
+    <div class="video-wrap record-cam camera-idle" data-camera-wrap="cal">
+      <div class="camera-off-overlay" aria-hidden="true">Camera off</div>
       <video id="cam-cal" playsinline muted></video>
       <canvas id="overlay-cal" class="overlay"></canvas>
       <div class="video-wrap small record-mouth">
@@ -73,8 +80,10 @@
   </section>
 
   <section id="panel-live" class="panel active">
+    <p class="camera-panel-state off" id="camera-state-live" aria-live="polite">Camera: off — press Start to turn on</p>
     <div class="row">
-      <div class="video-wrap">
+      <div class="video-wrap camera-idle" data-camera-wrap="live">
+        <div class="camera-off-overlay" aria-hidden="true">Camera off</div>
         <video id="cam-live" playsinline muted></video>
         <canvas id="overlay-live" class="overlay" aria-hidden="true"></canvas>
       </div>
@@ -93,6 +102,6 @@
     <button type="button" id="btn-live-stop">Stop</button>
   </section>
 
-  <script src="/static/app.js?v=grid-lm"></script>
+  <script src="/static/app.js?v=camera-gate"></script>
 </body>
 </html>

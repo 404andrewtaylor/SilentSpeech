@@ -79,7 +79,7 @@ LRS2/LRS3/TED official video still needs a BBC form and was not downloaded. Stro
 
 ## Audio policy
 
-- Browser requests `getUserMedia({ video: true, audio: false })` only.
+- Browser requests `getUserMedia({ video: true, audio: false })` only after you click **Enable camera** (Calibrate / Record) or **Start** (Live) — never on page load or tab switch.
 - Backend never opens audio devices; no `sounddevice` / `pyaudio` dependencies.
 
 ## Tests
