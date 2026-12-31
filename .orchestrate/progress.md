@@ -12,18 +12,17 @@
   - `python -m silentspeech.eval_cremad --n 0`
   - `git ls-files data/user data/eval models`
 - Last evidence:
-  - pytest: 96 passed
-  - Pushed SHA 354efbcdbcbe0551a5af4cb78f8ca9e4de75ddba
-  - GRID s1 random 40 seed 0 VCD: WER 0.637 CER 0.482 (pool 1000)
-  - GRID s1 random 40 seed 0 HQ: WER 0.608 CER 0.457 (pool 1000)
-  - First-40 GRID remains cherry-picked `bin blue` and is not the headline sample
-  - RAVDESS actor 01: WER 0.156 CER 0.130 (two sentences only)
-  - RAVDESS actor 02: WER 0.186 CER 0.133 (two sentences only)
-  - CREMA-D local neutral clips: 1087 present, 5 missing; full eval not finished
-  - Live webcam WER unmeasured; camera unused
+  - pytest: 96 passed before this docs update
+  - GRID random 40 seed 0 VCD: WER 0.637 CER 0.482
+  - GRID random 40 seed 0 HQ: WER 0.608 CER 0.457
+  - GRID random 40 HQ + english LM: WER 0.600 CER 0.435
+  - GRID gold `bin blue in r nine again` CTC -34.3 vs greedy `PIMBO CAN I IT` CTC -9.4; gold not in n-best
+  - RAVDESS 01-24 per-actor WER 0.144-0.481, mean 0.257, two sentences only
+  - CREMA-D local neutral n=1087 WER 0.108 CER 0.058, 12 sentences, 669 exact
+  - health: live_engine=onnx_vsr, audio=false, lm=""
+  - camera unused; live webcam WER unmeasured
 - Open items:
-  - RAVDESS actors 03-24 per-actor WER
-  - CREMA-D full local gold/pred
-  - GRID open-vocab WER still ~0.61; greedy emits LRS3-like nonsense
+  - No unconstrained ordinary public talking-head set without a BBC form
+  - GRID open-vocab WER still ~0.60
   - Live webcam WER waits until the user is present
-- Next command: finish RAVDESS 03-24 and CREMA-D full local eval
+- Next command: none until a diverse unconstrained public set is available or the user allows camera

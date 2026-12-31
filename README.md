@@ -71,7 +71,18 @@ Prints gold vs prediction plus corpus WER/CER. These public sets are **not** ord
 - GRID grammar decoding is closed 51-word matching. It is not open-vocabulary accuracy.
 - Live webcam WER has not been measured in this environment. The camera stays gated behind Enable camera / Live Start.
 
-Honest numbers from this Mac are filled in after the random GRID / per-actor RAVDESS / full local CREMA-D runs. Live read defaults to open-vocabulary greedy CTC. The live page has a GRID grammar checkbox for GRID-style prompts; leave it off for ordinary speech.
+This Mac, Auto-AVSR aligned crops, greedy CTC unless noted. None of these numbers is live-webcam WER or unconstrained ordinary-speech product accuracy.
+
+| Eval | n | WER | CER | What it actually is |
+|---|---|---|---|---|
+| GRID s1 random 40, seed 0, VCD 360x288 | 40 | 0.637 | 0.482 | 51-word command grammar, open CTC decode |
+| GRID s1 random 40, seed 0, HQ 720x576 | 40 | 0.608 | 0.457 | same sample, sharper video |
+| GRID s1 random 40 HQ + LibriSpeech 3-gram | 40 | 0.600 | 0.435 | LM cannot recover GRID gold |
+| RAVDESS actors 01-24, per actor | 60 each | 0.144–0.481 | — | two fixed sentences only |
+| RAVDESS actors 01-24 mean | 1440 | 0.257 | — | not ordinary speech |
+| CREMA-D local neutral | 1087 | 0.108 | 0.058 | closed 12 studio sentences |
+
+GRID greedy often emits LRS3-like nonsense (`bin blue in r nine again` → `PIMBO CAN I IT`). Gold GRID text round-trips through the tokenizer, but its CTC likelihood is far worse than greedy, and gold is not in the CTC n-best list. RAVDESS actor 01 WER 0.156 is one easy talker on two sentences; actor 19 is 0.481. CREMA-D 0.108 is 12 repeated sentences, not a diverse transcript set. Live read defaults to open-vocabulary greedy CTC. The live page has a GRID grammar checkbox for GRID-style prompts; leave it off for ordinary speech.
 
 LRS2/LRS3/TED official video still needs a BBC form and was not downloaded.
 
