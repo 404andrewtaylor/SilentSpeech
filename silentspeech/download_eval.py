@@ -54,13 +54,65 @@ def download_grid(talker: str = DEFAULT_TALKER, dest: Path | None = None) -> Pat
     return root
 
 
+RAVDESS_URL = (
+    "https://zenodo.org/api/records/1188976/files/Video_Speech_Actor_01.zip/content"
+)
+LM_URL = "https://www.openslr.org/resources/11/3-gram.pruned.1e-7.arpa.gz"
+
+
+def download_ravdess(dest: Path | None = None) -> Path:
+    root = dest or Path("data/eval/ravdess")
+    root.mkdir(parents=True, exist_ok=True)
+    if any(root.rglob("02-01-*.mp4")):
+        print(f"OK RAVDESS clips under {root}")
+        return root
+    zip_path = root / "Video_Speech_Actor_01.zip"
+    print(f"Downloading {RAVDESS_URL} -> {zip_path}")
+    with httpx.Client(timeout=httpx.Timeout(1800.0, connect=30.0), follow_redirects=True) as client:
+        with client.stream("GET", RAVDESS_URL, headers={"User-Agent": "SilentSpeechResearch/1.0"}) as resp:
+            resp.raise_for_status()
+            with zip_path.open("wb") as f:
+                for chunk in resp.iter_bytes(1 << 20):
+                    f.write(chunk)
+    with zipfile.ZipFile(zip_path) as zf:
+        zf.extractall(root)
+    zip_path.unlink(missing_ok=True)
+    n = len(list(root.rglob("02-01-*.mp4")))
+    print(f"RAVDESS actor 01: {n} video-only speech clips under {root}")
+    return root
+
+
+def download_lm(dest: Path | None = None) -> Path:
+    root = dest or Path("models/lm")
+    root.mkdir(parents=True, exist_ok=True)
+    gz = root / "3-gram.pruned.1e-7.arpa.gz"
+    arpa = root / "3-gram.pruned.1e-7.arpa"
+    if arpa.is_file() or gz.is_file():
+        print(f"OK LM under {root}")
+        return arpa if arpa.is_file() else gz
+    print(f"Downloading {LM_URL} -> {gz}")
+    with httpx.Client(timeout=httpx.Timeout(1800.0, connect=30.0), follow_redirects=True) as client:
+        with client.stream("GET", LM_URL) as resp:
+            resp.raise_for_status()
+            with gz.open("wb") as f:
+                for chunk in resp.iter_bytes(1 << 20):
+                    f.write(chunk)
+    return gz
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Download GRID research eval clips")
     parser.add_argument("--talker", default=DEFAULT_TALKER)
     parser.add_argument("--dest", type=Path, default=None)
+    parser.add_argument("--ravdess", action="store_true", help="Also download RAVDESS actor 01 speech video")
+    parser.add_argument("--lm", action="store_true", help="Download LibriSpeech 3-gram ARPA")
     args = parser.parse_args(argv)
     try:
         download_grid(args.talker, args.dest)
+        if args.ravdess:
+            download_ravdess()
+        if args.lm:
+            download_lm()
         return 0
     except Exception as exc:
         print(f"download_eval failed: {exc}", file=sys.stderr)

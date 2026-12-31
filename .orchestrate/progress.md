@@ -4,28 +4,30 @@
 - Orchestrator: parent (takeover 2026-12-31)
 - Executor: this session
 - Verifier: executor (not named)
-- Task: Real-time local lip reader; verify prior claims; lower GRID WER below 0.713
+- Task: Lower OPEN-VOCABULARY WER for ordinary speech. GRID grammar 0.163 is not the product.
 - Acceptance commands:
   - `pytest -q`
   - `curl -sS http://127.0.0.1:8765/health`
   - `python -m silentspeech.eval_public --n 40`
-  - `python -m silentspeech.eval_public --n 40 --lm grid`
+  - `python -m silentspeech.eval_public --n 40 --lm english`
+  - `python -m silentspeech.eval_ravdess --n 60`
   - `python -m silentspeech --help`
   - `git ls-files data/user data/eval models`
 - Last evidence:
-  - prior claim SHA 15d6157 verified; pytest was 78 passed; health onnx_vsr / audio false / avsr_aligned
-  - independent greedy eval: `engine=onnx_vsr aligned=True beam=0 n=40 WER=0.713 CER=0.499`
-  - independent beam-8 eval: `WER=0.713 CER=0.505` (no WER gain)
-  - GRID grammar + CTC: `engine=onnx_vsr aligned=True beam=0 lm=grid n=40 WER=0.163 CER=0.077`
-  - alignment check: FaceLandmarker 4-points vs BlazeFace within ~3 px on GRID s1; 88x88 / 0.421 / 0.165 / 25 fps match Auto-AVSR card
-  - live `/api/frame` replay `bbaf5a`: open `BI BLUE AND F FIVE AGAIN`; GRID LM `BIN BLUE AT F FIVE AGAIN` vs gold `bin blue at f five again`
-  - pytest after change: 83 passed
-  - health: `live_engine=onnx_vsr`, `audio=false`, `lm=""`
-  - browser live: videoTracks=1, audioTracks=0, 640x480; GRID checkbox present and default off. Automated camera did not show a talking face, so caption stayed empty.
+  - Camera stop: Cursor IDE browser tabs empty; Chrome has no 8765 tab; no POST /api/frame after the stop; cameracaptured 0% CPU; SilentSpeech pid 82041 has no camera fd. Server left listening on 8765.
+  - pytest: 90 passed
+  - health: live_engine=onnx_vsr, audio=false, lm=""
+  - GRID s1 first 40 greedy: `WER=0.713 CER=0.499`
+  - GRID + LibriSpeech 3-gram: `WER=0.713 CER=0.499` (CTC n-best collapsed to greedy)
+  - fp32 LRS3_V_WER19.1 loaded; greedy matched ONNX on bbaf2n (`PIM YOU HAVE TWO NOW`)
+  - fp32 joint beam 20, no LM: GRID WER 0.708
+  - fp32 beam 20 + transformer LM: GRID WER 0.762 (worse)
+  - multi-corpus AutoVSR Conformer greedy: GRID WER 0.704
+  - RAVDESS actor 01 video-only speech, 60 clips, greedy: `WER=0.156 CER=0.130`
+  - RAVDESS + 3-gram: WER 0.156 (no change)
+  - LRS3/TED official skipped: BBC form. Unofficial LRS3 HF mirrors not downloaded.
 - Open items:
-  - Open-vocabulary GRID WER remains 0.713 (LRS3 TED vs GRID domain shift)
-  - GRID LM is closed 51-word grammar; live default stays open vocab
-  - Letter/preposition viseme confusions remain even with GRID LM (f/l/s/z vs a/i/h)
-  - Stronger HF Auto-AVSR visual checkpoint is ~1.0 GB custom `AutoVSR` and was not loaded
-  - LRS2/LRS3 official skipped: BBC license form
+  - GRID open-vocab WER remains ~0.71; that set is the wrong domain for ordinary speech
+  - Live webcam WER is unverified this session (camera intentionally unused)
+  - RAVDESS is studio acted speech, two sentences, not a home webcam
 - Next command: none

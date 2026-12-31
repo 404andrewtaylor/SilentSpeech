@@ -1,4 +1,4 @@
-.PHONY: download-model download-eval install test run eval-vsr eval-public
+.PHONY: download-model download-eval install test run eval-vsr eval-public eval-ravdess
 
 install:
 	python3 -m pip install -e ".[dev]"
@@ -20,6 +20,9 @@ eval-public:
 
 eval-public-grid-lm:
 	python3 -m silentspeech.eval_public --n 40 --lm grid
+
+eval-ravdess:
+	python3 -m silentspeech.eval_ravdess --n 60
 
 run:
 	python3 -m silentspeech

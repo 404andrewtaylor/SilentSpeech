@@ -117,6 +117,21 @@ def decode_crops(
         text = decode_grid_ctc(log_probs, engine.settings.tokens_json, greedy_text=greedy)
         conf = float(np.exp(log_probs.max(axis=-1).mean())) if log_probs.size else 0.0
         return text, min(1.0, conf)
+    if lm == "english":
+        log_probs = engine.log_probs(vid)
+        if log_probs is None:
+            return "", 0.0
+        from silentspeech.inference.decoder import decode_avsr_tokens, greedy_ctc
+        from silentspeech.inference.english_lm import decode_english_ctc
+
+        greedy = decode_avsr_tokens(greedy_ctc(log_probs), engine.settings.tokens_json)
+        text = decode_english_ctc(
+            log_probs,
+            engine.settings.tokens_json,
+            greedy_text=greedy,
+        )
+        conf = float(np.exp(log_probs.max(axis=-1).mean())) if log_probs.size else 0.0
+        return text, min(1.0, conf)
     return engine.infer(vid, adapter=None)
 
 
@@ -199,8 +214,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--lm",
         default="",
-        choices=["", "grid"],
-        help="Optional language model. 'grid' constrains CTC decode to GRID grammar.",
+        choices=["", "grid", "english"],
+        help="Optional language model. 'grid' is GRID grammar. 'english' is a public 3-gram LM.",
     )
     args = parser.parse_args(argv)
     result = eval_grid(

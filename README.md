@@ -55,21 +55,27 @@ Detached local server: `scripts/run_server.sh`
 ## Eval
 
 ```bash
-python3 -m silentspeech.eval_public --n 40                 # greedy CTC, open vocabulary
+python3 -m silentspeech.eval_public --n 40                 # greedy CTC, open vocabulary, GRID
 python3 -m silentspeech.eval_public --n 40 --beam 8
+python3 -m silentspeech.eval_public --n 40 --lm english    # public LibriSpeech 3-gram rescoring
 python3 -m silentspeech.eval_public --n 40 --lm grid       # GRID 51-word grammar + CTC likelihood
 python3 -m silentspeech.eval_public --n 10 --unaligned     # old lower-face crop, for comparison
+python3 -m silentspeech.eval_ravdess --n 60                # ordinary two-sentence talking heads
 ```
 
 Prints gold vs prediction plus corpus WER/CER. GRID talker s1, first 40 clips, Auto-AVSR aligned crops, this machine:
 
 | Decode | WER | CER |
 |---|---|---|
-| Greedy CTC, no LM | 0.713 | 0.499 |
-| Beam 8, no LM | 0.713 | 0.505 |
+| GRID greedy CTC, no LM | 0.713 | 0.499 |
+| GRID beam 8, no LM | 0.713 | 0.505 |
+| GRID + LibriSpeech 3-gram | 0.713 | 0.499 |
 | GRID grammar + CTC likelihood | 0.163 | 0.077 |
+| RAVDESS actor 01 ordinary sentences, greedy | 0.156 | 0.130 |
 
-GRID sentences are a different domain from LRS3 TED talks, so open-vocabulary WER is worse than the published LRS3 19.1% (that number also uses beam search + an RNN language model). `--lm grid` only helps GRID-style 6-word prompts. Live read defaults to open-vocabulary greedy CTC. The live page has a GRID grammar checkbox for those prompts; leave it off for ordinary speech.
+GRID open-vocabulary WER stays near 0.71 because those clips are 6-word command sentences, not ordinary speech. The 0.163 GRID-grammar number is a closed 51-word demo and is not general accuracy. On RAVDESS studio talking heads saying “kids are talking by the door” / “dogs are sitting by the door”, the same live ONNX model scores WER 0.156. Live read defaults to open-vocabulary greedy CTC. The live page has a GRID grammar checkbox for GRID-style prompts; leave it off for ordinary speech.
+
+LRS2/LRS3/TED official video still needs a BBC form and was not downloaded. Stronger public checkpoints were loaded on this Mac: fp32 `LRS3_V_WER19.1` matched the int8 ONNX greedy text, and a multi-corpus Auto-AVSR Conformer scored GRID WER 0.704. A transformer LM from the Auto-AVSR recipe raised GRID WER to 0.762.
 
 ## Audio policy
 
