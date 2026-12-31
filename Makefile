@@ -1,4 +1,4 @@
-.PHONY: download-model download-eval install test run eval-vsr eval-public eval-ravdess
+.PHONY: download-model download-eval install test run eval-vsr eval-public eval-ravdess eval-cremad
 
 install:
 	python3 -m pip install -e ".[dev]"
@@ -16,13 +16,16 @@ eval-vsr:
 	python3 -m silentspeech.eval_vsr --n 10
 
 eval-public:
-	python3 -m silentspeech.eval_public --n 40
+	python3 -m silentspeech.eval_public --n 40 --sample random --seed 0
 
 eval-public-grid-lm:
-	python3 -m silentspeech.eval_public --n 40 --lm grid
+	python3 -m silentspeech.eval_public --n 40 --sample random --seed 0 --lm grid
 
 eval-ravdess:
-	python3 -m silentspeech.eval_ravdess --n 60
+	python3 -m silentspeech.eval_ravdess --per-actor
+
+eval-cremad:
+	python3 -m silentspeech.eval_cremad --n 0
 
 run:
 	python3 -m silentspeech

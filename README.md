@@ -26,11 +26,12 @@ make download-model
 # or: python3 -m silentspeech.download_model
 ```
 
-Public eval clips (GRID talker s1, University of Sheffield research release, ~423 MB):
+Public eval clips (GRID talker s1, University of Sheffield research release, ~423 MB VCD plus optional 720x576 high-quality video):
 
 ```bash
 make download-eval
 # or: python3 -m silentspeech.download_eval
+python3 -m silentspeech.download_eval --grid-hq --ravdess --ravdess-actors 1,2 --cremad --lm
 ```
 
 GRID is freely available for research use. LRS2/LRS3/LRW official releases need a BBC license form and are not downloaded here.
@@ -55,28 +56,24 @@ Detached local server: `scripts/run_server.sh`
 ## Eval
 
 ```bash
-python3 -m silentspeech.eval_public --n 40                 # greedy CTC, open vocabulary, GRID
-python3 -m silentspeech.eval_public --n 40 --beam 8
-python3 -m silentspeech.eval_public --n 40 --lm english    # public LibriSpeech 3-gram rescoring
-python3 -m silentspeech.eval_public --n 40 --lm grid       # GRID 51-word grammar + CTC likelihood
-python3 -m silentspeech.eval_public --n 10 --unaligned     # old lower-face crop, for comparison
-python3 -m silentspeech.eval_ravdess --n 60                # ordinary two-sentence talking heads
+python3 -m silentspeech.eval_public --n 40 --sample random --seed 0   # GRID open vocab, seeded random 40
+python3 -m silentspeech.eval_public --n 40 --sample first             # alphabetical first 40; on s1 this is all "bin blue"
+python3 -m silentspeech.eval_public --n 40 --lm english
+python3 -m silentspeech.eval_ravdess --per-actor                      # two fixed sentences, per actor
+python3 -m silentspeech.eval_cremad --n 0                             # CREMA-D 12-sentence studio set, all local clips
 ```
 
-Prints gold vs prediction plus corpus WER/CER. GRID talker s1, first 40 clips, Auto-AVSR aligned crops, this machine:
+Prints gold vs prediction plus corpus WER/CER. These public sets are **not** ordinary unconstrained speech, and none of them is a live-webcam score:
 
-| Decode | WER | CER |
-|---|---|---|
-| GRID greedy CTC, no LM | 0.713 | 0.499 |
-| GRID beam 8, no LM | 0.713 | 0.505 |
-| GRID + LibriSpeech 3-gram | 0.704 | 0.498 |
-| GRID grammar + CTC likelihood | 0.163 | 0.077 |
-| RAVDESS actor 01 ordinary sentences, greedy | 0.156 | 0.130 |
-| RAVDESS + LibriSpeech 3-gram | 0.156 | 0.128 |
+- GRID is a 51-word command grammar (`bin blue at f two now`). Alphabetical first-40 on talker s1 is cherry-picked `bin blue...`. Use `--sample random`.
+- RAVDESS speech video is two sentences only: “kids are talking by the door” and “dogs are sitting by the door”. Report per-actor WER.
+- CREMA-D is 12 fixed studio sentences. A low WER on that closed set is not product accuracy.
+- GRID grammar decoding is closed 51-word matching. It is not open-vocabulary accuracy.
+- Live webcam WER has not been measured in this environment. The camera stays gated behind Enable camera / Live Start.
 
-GRID open-vocabulary WER stays near 0.71 because those clips are 6-word command sentences, not ordinary speech. The 0.163 GRID-grammar number is a closed 51-word demo and is not general accuracy. On RAVDESS studio talking heads saying “kids are talking by the door” / “dogs are sitting by the door”, the same live ONNX model scores WER 0.156. Live read defaults to open-vocabulary greedy CTC. The live page has a GRID grammar checkbox for GRID-style prompts; leave it off for ordinary speech.
+Honest numbers from this Mac are filled in after the random GRID / per-actor RAVDESS / full local CREMA-D runs. Live read defaults to open-vocabulary greedy CTC. The live page has a GRID grammar checkbox for GRID-style prompts; leave it off for ordinary speech.
 
-LRS2/LRS3/TED official video still needs a BBC form and was not downloaded. Stronger public checkpoints were loaded on this Mac: fp32 `LRS3_V_WER19.1` matched the int8 ONNX greedy text, and a multi-corpus Auto-AVSR Conformer scored GRID WER 0.704. A transformer LM from the Auto-AVSR recipe raised GRID WER to 0.762. The same fp32 + transformer LM decode scored RAVDESS WER 0.136, but it takes about 4 s per clip on this CPU and is not the live path. Live read stays int8 ONNX greedy CTC.
+LRS2/LRS3/TED official video still needs a BBC form and was not downloaded.
 
 ## Audio policy
 

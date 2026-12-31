@@ -99,7 +99,7 @@ def test_decode_english_ctc_can_prefer_higher_lm_hypothesis(tmp_path: Path):
         lm_weight=2.0,
         load_default=False,
     )
-    assert "BIN" in text or "PIM" in text
+    assert "BIN" in text
 
 
 def test_ngram_lm_unknown_word_is_finite():

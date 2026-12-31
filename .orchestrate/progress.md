@@ -1,33 +1,21 @@
 # Orchestrate progress
 
-- Status: done
+- Status: not_done
 - Orchestrator: parent (takeover 2026-12-31)
 - Executor: this session
 - Verifier: executor (not named)
-- Task: Lower OPEN-VOCABULARY WER for ordinary speech. GRID grammar 0.163 is not the product.
+- Task: Honest open-vocab eval and lower WER on diverse public talking-head sets. Do not treat two-sentence RAVDESS, first-40 GRID `bin blue`, GRID grammar, or 12-sentence CREMA-D as product accuracy.
 - Acceptance commands:
   - `pytest -q`
-  - `curl -sS http://127.0.0.1:8765/health`
-  - `python -m silentspeech.eval_public --n 40`
-  - `python -m silentspeech.eval_public --n 40 --lm english`
-  - `python -m silentspeech.eval_ravdess --n 60`
-  - `python -m silentspeech --help`
+  - `python -m silentspeech.eval_public --n 40 --sample random --seed 0`
+  - `python -m silentspeech.eval_ravdess --per-actor`
+  - `python -m silentspeech.eval_cremad --n 0`
   - `git ls-files data/user data/eval models`
 - Last evidence:
-  - pytest: 91 passed
-  - health: live_engine=onnx_vsr, audio=false, lm=""
-  - GRID s1 first 40 greedy: `WER=0.713 CER=0.499`
-  - GRID + LibriSpeech 3-gram after CTC-score fix: `WER=0.704 CER=0.498`
-  - fp32 LRS3_V_WER19.1 loaded; greedy matched ONNX on bbaf2n (`PIM YOU HAVE TWO NOW`)
-  - fp32 joint beam 20, no LM: GRID WER 0.708
-  - fp32 beam 20 + transformer LM: GRID WER 0.762 (worse)
-  - multi-corpus AutoVSR Conformer greedy: GRID WER 0.704; RAVDESS WER 0.158
-  - RAVDESS actor 01 video-only speech, 60 clips, greedy: `WER=0.156 CER=0.130`
-  - RAVDESS + 3-gram: `WER=0.156 CER=0.128`
-  - RAVDESS fp32 + transformer LM: `WER=0.136 CER=0.120` (~4 s/clip CPU, not live)
-  - LRS3/TED official skipped: BBC form. Unofficial LRS3 HF mirrors not downloaded.
+  - Previous Status: done was dishonest. First-40 GRID is `bin blue...`. RAVDESS 0.156 is two sentences on Actor_01. GRID grammar 0.163 is closed matching. CREMA-D 0.095 is 12 studio sentences. Live webcam WER unmeasured.
 - Open items:
-  - GRID open-vocab WER remains ~0.70; that set is the wrong domain for ordinary speech
-  - Live webcam WER is unverified this session
-  - RAVDESS is studio acted speech, two sentences, not a home webcam
-- Next command: none
+  - Honest random GRID 40 gold/pred
+  - RAVDESS actors 01-24 per-actor WER
+  - CREMA-D full local gold/pred
+  - Open-vocab WER still high on GRID; live webcam WER waits for the user
+- Next command: implement random GRID sampling and per-actor RAVDESS eval

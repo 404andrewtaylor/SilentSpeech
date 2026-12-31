@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import random
 import sys
 from pathlib import Path
 
@@ -29,19 +30,74 @@ def transcript_from_align(path: Path) -> str:
     return " ".join(words)
 
 
-def list_grid_clips(root: Path) -> list[tuple[str, str, Path]]:
-    rows: list[tuple[str, str, Path]] = []
-    videos = sorted(root.rglob("*.mpg"))
-    aligns = {p.stem: p for p in root.rglob("*.align")}
+def _grid_video_candidates(root: Path, *, prefer_hq: bool = True) -> dict[str, Path]:
+    """Map clip stem to video path. High-quality 720x576 overrides VCD 360x288."""
+    by_stem: dict[str, Path] = {}
+    search_dirs = []
+    vcd = root / "video"
+    if vcd.is_dir():
+        search_dirs.append(vcd)
+    if prefer_hq:
+        for hq_name in ("video_hq", "hq_extract"):
+            hq = root / hq_name
+            if hq.is_dir():
+                search_dirs.append(hq)
+    videos: list[Path] = []
+    if search_dirs:
+        for folder in search_dirs:
+            videos.extend(sorted(folder.rglob("*.mpg")))
+    else:
+        videos = sorted(p for p in root.rglob("*.mpg") if "video_hq" not in p.parts and "hq_extract" not in p.parts)
+    hq_rank = {"video_hq": 2, "hq_extract": 2, "video": 1}
+    ranked: dict[str, tuple[int, Path]] = {}
     for vid in videos:
-        align = aligns.get(vid.stem)
+        rank = 0
+        for part in vid.parts:
+            rank = max(rank, hq_rank.get(part, 0))
+        if not prefer_hq:
+            rank = 0
+        prev = ranked.get(vid.stem)
+        if prev is None or rank >= prev[0]:
+            ranked[vid.stem] = (rank, vid)
+            by_stem[vid.stem] = vid
+    return by_stem
+
+
+def list_grid_clips(root: Path, *, prefer_hq: bool = True) -> list[tuple[str, str, Path]]:
+    rows: list[tuple[str, str, Path]] = []
+    videos = _grid_video_candidates(root, prefer_hq=prefer_hq)
+    aligns = {p.stem: p for p in root.rglob("*.align")}
+    for stem in sorted(videos):
+        vid = videos[stem]
+        align = aligns.get(stem)
         if align is None:
             continue
         gold = transcript_from_align(align)
         if not gold:
             continue
-        rows.append((vid.stem, gold, vid))
+        rows.append((stem, gold, vid))
     return rows
+
+
+def select_clips(
+    rows: list[tuple[str, str, Path]],
+    n: int,
+    *,
+    sample: str = "random",
+    seed: int = 0,
+) -> list[tuple[str, str, Path]]:
+    """Pick eval clips. Default is a seeded random subset, not the first-n files."""
+    if not rows:
+        return []
+    if n <= 0 or n >= len(rows):
+        chosen = list(rows)
+    elif sample == "first":
+        chosen = rows[:n]
+    else:
+        rng = random.Random(int(seed))
+        idx = sorted(rng.sample(range(len(rows)), n))
+        chosen = [rows[i] for i in idx]
+    return chosen
 
 
 def read_video_bgr_25fps(path: Path) -> list[np.ndarray]:
@@ -142,12 +198,16 @@ def eval_grid(
     aligned: bool = True,
     beam_size: int = 0,
     lm: str = "",
+    prefer_hq: bool = True,
+    sample: str = "random",
+    seed: int = 0,
 ) -> dict:
     settings = get_settings()
     if beam_size:
         settings.beam_size = beam_size
     data_root = root or Path("data/eval/grid")
-    clips = list_grid_clips(data_root)[: max(1, n)]
+    pool = list_grid_clips(data_root, prefer_hq=prefer_hq)
+    clips = select_clips(pool, n, sample=sample, seed=seed)
     engine = OnnxVsrEngine(settings)
     if not engine.available:
         return {"ok": False, "error": "onnx_unavailable", "rows": []}
@@ -183,6 +243,10 @@ def eval_grid(
         "aligned": aligned,
         "beam_size": beam_size,
         "lm": lm,
+        "prefer_hq": prefer_hq,
+        "sample": sample,
+        "seed": seed,
+        "pool": len(pool),
         "n": len(rows),
         "wer": corpus_wer(golds, preds),
         "cer": corpus_cer(golds, preds),
@@ -194,7 +258,9 @@ def format_table(result: dict) -> str:
     lines = [
         (
             f"engine={result.get('engine')} aligned={result.get('aligned')} "
-            f"beam={result.get('beam_size')} lm={result.get('lm') or '-'} n={result.get('n')} "
+            f"beam={result.get('beam_size')} lm={result.get('lm') or '-'} "
+            f"hq={result.get('prefer_hq')} sample={result.get('sample') or '-'} "
+            f"seed={result.get('seed')} pool={result.get('pool')} n={result.get('n')} "
             f"WER={result.get('wer'):.3f} CER={result.get('cer'):.3f}"
         ),
         f"{'WER':>6} {'CER':>6} {'T':>4}  gold / pred",
@@ -207,9 +273,17 @@ def format_table(result: dict) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Eval Auto-AVSR on public GRID clips")
-    parser.add_argument("--n", type=int, default=40)
+    parser.add_argument("--n", type=int, default=40, help="Clip count. 0 = all clips in the pool.")
     parser.add_argument("--data", type=Path, default=None)
     parser.add_argument("--unaligned", action="store_true")
+    parser.add_argument("--vcd", action="store_true", help="Force GRID VCD 360x288 even if HQ clips exist")
+    parser.add_argument(
+        "--sample",
+        default="random",
+        choices=["random", "first"],
+        help="random = seeded subset of the talker. first = alphabetical, which is all 'bin blue' on s1.",
+    )
+    parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--beam", type=int, default=0)
     parser.add_argument(
         "--lm",
@@ -224,6 +298,9 @@ def main(argv: list[str] | None = None) -> int:
         aligned=not args.unaligned,
         beam_size=args.beam,
         lm=args.lm,
+        prefer_hq=not args.vcd,
+        sample=args.sample,
+        seed=args.seed,
     )
     if not result.get("ok"):
         print(result.get("error") or "eval failed", file=sys.stderr)
