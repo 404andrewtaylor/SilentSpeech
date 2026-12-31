@@ -68,3 +68,16 @@ def split_grid_s2(
 def grid_s1_eval_ids(root: Path | None = None, n: int = 40, seed: int = 0) -> set[str]:
     pool = list_grid_clips(root or Path("data/eval/grid"), prefer_hq=True)
     return {row[0] for row in select_clips(pool, n, sample="random", seed=seed)}
+
+
+def split_grid_s1_train(
+    root: Path | None = None,
+    *,
+    n_eval: int = 40,
+    seed: int = 0,
+) -> list[tuple[str, str, Path]]:
+    """s1 clips that are not in the official random-40 seed-0 eval set."""
+    data_root = root or Path("data/eval/grid")
+    pool = list_grid_clips(data_root, prefer_hq=True)
+    held = grid_s1_eval_ids(data_root, n=n_eval, seed=seed)
+    return [row for row in pool if row[0] not in held]

@@ -4,7 +4,9 @@ from silentspeech.splits import (
     CREMAD_HELDOUT_MIN,
     CREMAD_TRAIN_MAX,
     cremad_actor_id,
+    grid_s1_eval_ids,
     split_cremad,
+    split_grid_s1_train,
     split_grid_s2,
 )
 
@@ -35,3 +37,15 @@ def test_grid_s2_val_not_in_train_when_present():
     if not train:
         return
     assert {row[0] for row in train}.isdisjoint({row[0] for row in val})
+
+
+def test_grid_s1_train_excludes_random40_eval():
+    root = Path("data/eval/grid")
+    if not root.is_dir():
+        return
+    train = split_grid_s1_train(root)
+    if not train:
+        return
+    eval_ids = grid_s1_eval_ids(root, n=40, seed=0)
+    assert eval_ids
+    assert {row[0] for row in train}.isdisjoint(eval_ids)

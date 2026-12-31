@@ -10,7 +10,7 @@ import numpy as np
 
 from silentspeech.config import get_settings
 from silentspeech.eval_public import crops_aligned, read_video_bgr_25fps
-from silentspeech.splits import split_cremad, split_grid_s2, split_ravdess
+from silentspeech.splits import split_cremad, split_grid_s1_train, split_grid_s2, split_ravdess
 from silentspeech.vision.landmarks import FaceLandmarkRunner
 
 CACHE_ROOT = Path("data/eval/cache")
@@ -65,18 +65,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Cache aligned public crops")
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--grid-s2", action="store_true")
+    parser.add_argument("--grid-s1-train", action="store_true")
     parser.add_argument("--cremad", action="store_true")
     parser.add_argument("--ravdess", action="store_true")
     parser.add_argument("--all-train", action="store_true")
     args = parser.parse_args(argv)
-    if not any([args.grid_s2, args.cremad, args.ravdess, args.all_train]):
+    if not any([args.grid_s2, args.grid_s1_train, args.cremad, args.ravdess, args.all_train]):
         args.all_train = True
     settings = get_settings()
     runner = FaceLandmarkRunner(settings)
     jobs: list[tuple[str, list[tuple[str, str, Path]]]] = []
-    if args.all_train or args.grid_s2:
+    if args.grid_s2 or (args.all_train and not args.grid_s1_train):
         train, val = split_grid_s2()
         jobs.append(("grid_s2", train + val))
+    if args.grid_s1_train:
+        jobs.append(("grid_s1_train", split_grid_s1_train()))
     if args.all_train or args.cremad:
         train, held = split_cremad()
         jobs.append(("cremad", train + held))

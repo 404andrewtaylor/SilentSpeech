@@ -16,7 +16,7 @@ from silentspeech.config import get_settings
 from silentspeech.inference.decoder import encode_avsr_text, greedy_ctc, decode_avsr_tokens
 from silentspeech.inference.torch_vsr import DEFAULT_CKPT, load_visual_ctc, pick_device
 from silentspeech.metrics import corpus_wer
-from silentspeech.splits import split_cremad, split_grid_s2, split_ravdess
+from silentspeech.splits import split_cremad, split_grid_s1_train, split_grid_s2, split_ravdess
 from silentspeech.train import ctc_loss
 from silentspeech.vision.roi import center_crop_88, normalize_avsr
 
@@ -86,9 +86,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--epochs", type=int, default=4)
     parser.add_argument("--lr", type=float, default=1e-5)
     parser.add_argument("--grid", action="store_true")
+    parser.add_argument("--grid-s1-train", action="store_true", help="GRID s1 clips excluding random-40 seed 0 eval")
     parser.add_argument("--cremad", action="store_true")
     parser.add_argument("--ravdess", action="store_true")
     parser.add_argument("--mix", action="store_true", help="GRID s2 + CREMA-D train actors + RAVDESS actor 01")
+    parser.add_argument("--cremad-repeat", type=int, default=1, help="Oversample CREMA-D train clips")
     parser.add_argument("--freeze-frontend", action="store_true")
     parser.add_argument("--max-train", type=int, default=0, help="Cap train clips (0 = all)")
     parser.add_argument("--seed", type=int, default=0)
@@ -96,7 +98,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.mix:
         args.grid = args.cremad = args.ravdess = True
-    if not any([args.grid, args.cremad, args.ravdess]):
+    if not any([args.grid, args.grid_s1_train, args.cremad, args.ravdess]):
         args.mix = True
         args.grid = args.cremad = args.ravdess = True
 
@@ -112,9 +114,13 @@ def main(argv: list[str] | None = None) -> int:
         train, val = split_grid_s2()
         items.extend(_collect("grid_s2", train))
         val_items.extend(_collect("grid_s2", val))
+    if args.grid_s1_train:
+        items.extend(_collect("grid_s1_train", split_grid_s1_train()))
     if args.cremad:
         train, _held = split_cremad()
-        items.extend(_collect("cremad", train))
+        cremad_items = _collect("cremad", train)
+        for _ in range(max(1, args.cremad_repeat)):
+            items.extend(cremad_items)
         # Val uses train-split actors only. Held-out CREMA-D actors stay unseen.
         val_items.extend(_collect("cremad", train[:24]))
     if args.ravdess:
@@ -198,6 +204,7 @@ def main(argv: list[str] | None = None) -> int:
             "grid": bool(args.grid),
             "cremad": bool(args.cremad),
             "ravdess": bool(args.ravdess),
+            "grid_s1_train": bool(args.grid_s1_train),
         }
         args.out.parent.mkdir(parents=True, exist_ok=True)
         torch.save(ckpt, args.out)
