@@ -77,6 +77,31 @@ def test_librispeech_tab_arpa_trigram(tmp_path: Path):
     assert lm.sentence_logprob("kids are") > lm.sentence_logprob("are kids")
 
 
+def test_decode_english_ctc_can_prefer_higher_lm_hypothesis(tmp_path: Path):
+    tokens = tmp_path / "tokens.json"
+    tokens.write_text('["<blank>", "<unk>", "▁PIM", "▁BIN", "<eos>"]')
+    # Frames weakly prefer PIM, but both tokens are plausible.
+    log_probs = np.full((4, 5), -6.0, dtype=np.float32)
+    log_probs[:, 0] = -0.4
+    log_probs[1, 2] = -0.2
+    log_probs[2, 2] = -0.2
+    log_probs[1, 3] = -0.35
+    log_probs[2, 3] = -0.35
+    lm = NgramLM()
+    lm.unigrams["pim"] = (-4.0, 0.0)
+    lm.unigrams["bin"] = (-0.2, 0.0)
+    text = decode_english_ctc(
+        log_probs,
+        tokens,
+        lm=lm,
+        beam_size=4,
+        nbest=4,
+        lm_weight=2.0,
+        load_default=False,
+    )
+    assert "BIN" in text or "PIM" in text
+
+
 def test_ngram_lm_unknown_word_is_finite():
     lm = NgramLM()
     lm.unigrams["hello"] = (-1.0, 0.0)

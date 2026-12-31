@@ -12,6 +12,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from silentspeech.inference.decoder import beam_ctc_nbest, decode_avsr_tokens, greedy_ctc
+from silentspeech.inference.grid_lm import ctc_log_likelihood
 from silentspeech.metrics import normalize_text
 
 DEFAULT_ARPA = Path("models/lm/3-gram.pruned.1e-7.arpa")
@@ -163,22 +164,23 @@ def decode_english_ctc(
     if model is None:
         return greedy
     hyps = beam_ctc_nbest(log_probs, beam_size=beam_size, topk=24, nbest=nbest)
+    greedy_ids = greedy_ctc(log_probs)
+    greedy_ll = ctc_log_likelihood(log_probs, greedy_ids)
     best_text = greedy
     best_score = -1e30
     seen: set[str] = set()
-    candidates: list[tuple[str, float]] = [(greedy, 0.0)]
-    for ids, ctc_ll in hyps:
+    candidates: list[tuple[str, float]] = [(greedy, greedy_ll)]
+    for ids, _beam_ll in hyps:
         text = decode_avsr_tokens(ids, tokens_json)
+        # Score every hypothesis with the same CTC forward likelihood so greedy
+        # is comparable to n-best. Prefix-beam scores are not on that scale.
+        ctc_ll = ctc_log_likelihood(log_probs, ids)
         candidates.append((text, ctc_ll))
-    # Keep greedy CTC likelihood comparable: use 0 if unknown.
-    greedy_ll = None
     for text, ctc_ll in candidates:
         key = normalize_text(text)
         if not key or key in seen:
             continue
         seen.add(key)
-        if text == greedy and greedy_ll is None:
-            greedy_ll = ctc_ll
         lm_lp = model.sentence_logprob(text) * math.log(10.0)
         score = float(ctc_ll) + float(lm_weight) * lm_lp
         if score > best_score:

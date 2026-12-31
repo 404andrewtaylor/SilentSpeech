@@ -69,13 +69,14 @@ Prints gold vs prediction plus corpus WER/CER. GRID talker s1, first 40 clips, A
 |---|---|---|
 | GRID greedy CTC, no LM | 0.713 | 0.499 |
 | GRID beam 8, no LM | 0.713 | 0.505 |
-| GRID + LibriSpeech 3-gram | 0.713 | 0.499 |
+| GRID + LibriSpeech 3-gram | 0.704 | 0.498 |
 | GRID grammar + CTC likelihood | 0.163 | 0.077 |
 | RAVDESS actor 01 ordinary sentences, greedy | 0.156 | 0.130 |
+| RAVDESS + LibriSpeech 3-gram | 0.156 | 0.128 |
 
 GRID open-vocabulary WER stays near 0.71 because those clips are 6-word command sentences, not ordinary speech. The 0.163 GRID-grammar number is a closed 51-word demo and is not general accuracy. On RAVDESS studio talking heads saying “kids are talking by the door” / “dogs are sitting by the door”, the same live ONNX model scores WER 0.156. Live read defaults to open-vocabulary greedy CTC. The live page has a GRID grammar checkbox for GRID-style prompts; leave it off for ordinary speech.
 
-LRS2/LRS3/TED official video still needs a BBC form and was not downloaded. Stronger public checkpoints were loaded on this Mac: fp32 `LRS3_V_WER19.1` matched the int8 ONNX greedy text, and a multi-corpus Auto-AVSR Conformer scored GRID WER 0.704. A transformer LM from the Auto-AVSR recipe raised GRID WER to 0.762.
+LRS2/LRS3/TED official video still needs a BBC form and was not downloaded. Stronger public checkpoints were loaded on this Mac: fp32 `LRS3_V_WER19.1` matched the int8 ONNX greedy text, and a multi-corpus Auto-AVSR Conformer scored GRID WER 0.704. A transformer LM from the Auto-AVSR recipe raised GRID WER to 0.762. The same fp32 + transformer LM decode scored RAVDESS WER 0.136, but it takes about 4 s per clip on this CPU and is not the live path. Live read stays int8 ONNX greedy CTC.
 
 ## Audio policy
 

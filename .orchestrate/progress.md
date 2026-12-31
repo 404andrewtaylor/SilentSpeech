@@ -14,20 +14,20 @@
   - `python -m silentspeech --help`
   - `git ls-files data/user data/eval models`
 - Last evidence:
-  - Camera stop: Cursor IDE browser tabs empty; Chrome has no 8765 tab; no POST /api/frame after the stop; cameracaptured 0% CPU; SilentSpeech pid 82041 has no camera fd. Server left listening on 8765.
-  - pytest: 90 passed
+  - pytest: 91 passed
   - health: live_engine=onnx_vsr, audio=false, lm=""
   - GRID s1 first 40 greedy: `WER=0.713 CER=0.499`
-  - GRID + LibriSpeech 3-gram: `WER=0.713 CER=0.499` (CTC n-best collapsed to greedy)
+  - GRID + LibriSpeech 3-gram after CTC-score fix: `WER=0.704 CER=0.498`
   - fp32 LRS3_V_WER19.1 loaded; greedy matched ONNX on bbaf2n (`PIM YOU HAVE TWO NOW`)
   - fp32 joint beam 20, no LM: GRID WER 0.708
   - fp32 beam 20 + transformer LM: GRID WER 0.762 (worse)
-  - multi-corpus AutoVSR Conformer greedy: GRID WER 0.704
+  - multi-corpus AutoVSR Conformer greedy: GRID WER 0.704; RAVDESS WER 0.158
   - RAVDESS actor 01 video-only speech, 60 clips, greedy: `WER=0.156 CER=0.130`
-  - RAVDESS + 3-gram: WER 0.156 (no change)
+  - RAVDESS + 3-gram: `WER=0.156 CER=0.128`
+  - RAVDESS fp32 + transformer LM: `WER=0.136 CER=0.120` (~4 s/clip CPU, not live)
   - LRS3/TED official skipped: BBC form. Unofficial LRS3 HF mirrors not downloaded.
 - Open items:
-  - GRID open-vocab WER remains ~0.71; that set is the wrong domain for ordinary speech
-  - Live webcam WER is unverified this session (camera intentionally unused)
+  - GRID open-vocab WER remains ~0.70; that set is the wrong domain for ordinary speech
+  - Live webcam WER is unverified this session
   - RAVDESS is studio acted speech, two sentences, not a home webcam
 - Next command: none
