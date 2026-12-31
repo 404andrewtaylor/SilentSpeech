@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
+
 from silentspeech.eval_cremad import list_cremad_clips
 from silentspeech.eval_public import list_grid_clips, select_clips
 from silentspeech.eval_ravdess import actor_id_from_clip, list_ravdess_speech
@@ -54,11 +56,24 @@ def split_ravdess(
     return train, held
 
 
+def cached_rows(kind: str, cache_root: Path | None = None) -> list[tuple[str, str, Path]]:
+    root = (cache_root or Path("data/eval/cache")) / kind
+    rows: list[tuple[str, str, Path]] = []
+    if not root.is_dir():
+        return rows
+    for path in sorted(root.glob("*.npz")):
+        data = np.load(path, allow_pickle=False)
+        rows.append((path.stem, str(data["gold"]), path))
+    return rows
+
+
 def split_grid_s2(
     root: Path | None = None,
 ) -> tuple[list[tuple[str, str, Path]], list[tuple[str, str, Path]]]:
     data_root = root or Path("data/eval/grid_train")
     pool = list_grid_clips(data_root, prefer_hq=False)
+    if not pool:
+        pool = cached_rows("grid_s2")
     val = select_clips(pool, GRID_S2_VAL_N, sample="random", seed=GRID_S2_VAL_SEED)
     val_ids = {row[0] for row in val}
     train = [row for row in pool if row[0] not in val_ids]
@@ -79,5 +94,8 @@ def split_grid_s1_train(
     """s1 clips that are not in the official random-40 seed-0 eval set."""
     data_root = root or Path("data/eval/grid")
     pool = list_grid_clips(data_root, prefer_hq=True)
+    if not pool:
+        pool = cached_rows("grid_s1_train")
+        return pool
     held = grid_s1_eval_ids(data_root, n=n_eval, seed=seed)
     return [row for row in pool if row[0] not in held]
