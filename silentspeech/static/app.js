@@ -777,6 +777,7 @@ document.getElementById("btn-live-start").onclick = async () => {
           image_b64: b64,
           session_id: sessionId,
           lm: document.getElementById("toggle-grid-lm")?.checked ? "grid" : "",
+          engine: document.getElementById("toggle-mix-engine")?.checked ? "mix" : "",
         }),
       });
       if (!res.ok) return;

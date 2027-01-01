@@ -87,7 +87,7 @@ This Mac, Auto-AVSR aligned crops, greedy CTC unless noted. None of these number
 Train / eval split used for the adapted checkpoint:
 
 - GRID train: talker s2 VCD (960 clips; 40 s2 clips held for val) plus talker s1 HQ clips that are **not** in the union of random-40 seeds 0-9 (669 clips). Eval is that 331-clip held-out union. **Same talker s1**, held-out clips. Mix WER 0.153 is same-talker s1, not an unseen-talker score.
-- GRID unseen talker: s3. Not used in train. Score the full talker, ONNX vs mix.
+- GRID unseen talker: s3 HQ, 1000 clips. Not used in train. ONNX WER 0.394, mix WER 0.130. Mix 0.153 remains **same-talker s1**.
 - CREMA-D train: actors 1001-1070 (836 clips). Held-out eval: actors 1071-1091 (251 clips).
 - RAVDESS train: actor 01. Held-out eval: actor 02.
 - GRID s2-only fine-tune did not transfer to s1 (seed 0 WER 0.817) and wrecked CREMA-D held-out (WER 0.933). Live stays on the pretrained int8 ONNX.
@@ -100,13 +100,15 @@ Aligned-crop stats on 40 GRID HQ random clips and 40 CREMA-D clips: zero failed 
 | GRID s1 seeds 0-9, pretrained ONNX | 40 x 10 | mean 0.635 | — | std 0.019; min 0.604 (seed 7); max 0.671 (seed 1); seed 0 = 0.608 |
 | GRID s1 held-out union, adapted mix | 331 | 0.153 | 0.112 | **same-talker s1**; seeds 0-9 union; clips excluded from train |
 | GRID s1 seeds 0-9, adapted mix | 40 x 10 | mean 0.150 | — | **same-talker s1**; std 0.023; min 0.108; max 0.179; seed 0 = 0.146 |
+| GRID s3 all HQ clips, pretrained ONNX | 1000 | 0.394 | 0.276 | unseen talker s3, not used in train |
+| GRID s3 all HQ clips, adapted mix | 1000 | 0.130 | 0.098 | unseen talker s3; mix wins vs ONNX on this talker |
 | CREMA-D held-out actors 1071-1091, pretrained ONNX | 251 | 0.123 | 0.063 | closed 12 studio sentences, unseen actors |
 | CREMA-D held-out actors 1071-1091, adapted mix | 251 | 0.091 | 0.059 | same held-out actors; still 12 sentences |
 | RAVDESS actor 01 local, pretrained ONNX | 60 | 0.156 | 0.130 | two fixed sentences |
 | RAVDESS actor 02 local, pretrained ONNX | 60 | 0.186 | 0.133 | two fixed sentences, held-out actor |
 | RAVDESS actor 02 local, adapted mix | 60 | 0.189 | 0.143 | two fixed sentences, held-out actor |
 
-Pretrained GRID greedy often emits LRS3-like nonsense (`bin blue in r nine again` → `PIMBO CAN I IT`). Gold GRID text is not in the pretrained CTC n-best list. The adapted checkpoint proposes GRID words on held-out s1 clips. GRID remains a 51-word grammar, CREMA-D remains 12 sentences, and RAVDESS remains two sentences. Live read still defaults to pretrained open-vocabulary greedy CTC. The live page has a GRID grammar checkbox for GRID-style prompts; leave it off for ordinary speech.
+Pretrained GRID greedy often emits LRS3-like nonsense (`bin blue in r nine again` → `PIMBO CAN I IT`). Gold GRID text is not in the pretrained CTC n-best list. The adapted checkpoint proposes GRID words on held-out s1 clips and on unseen talker s3. GRID remains a 51-word grammar, CREMA-D remains 12 sentences, and RAVDESS remains two sentences. Live read still defaults to pretrained open-vocabulary greedy CTC. The live page has an optional mix checkbox, default off, and a GRID grammar checkbox for GRID-style prompts; leave both off for ordinary speech.
 
 LRS2/LRS3/TED official video still needs a BBC form and was not downloaded.
 

@@ -74,11 +74,13 @@ def frames_to_tensor(frames: list[np.ndarray], device: torch.device) -> torch.Te
 
 
 class StreamingDecoder:
-    def __init__(self, settings: Settings | None = None) -> None:
+    def __init__(self, settings: Settings | None = None, *, use_mix: bool = False) -> None:
         self.settings = settings or get_settings()
         cap = max(int(self.settings.window_frames), int(self.settings.max_vsr_frames), 8)
         self.buffer: deque[np.ndarray] = deque(maxlen=cap)
         self.onnx = OnnxVsrEngine(self.settings)
+        self.use_mix = bool(use_mix)
+        self.mix = None
         self._torch_model: LipCTC | None = None
         self._user_loaded = False
         self._adapter = None
@@ -92,6 +94,14 @@ class StreamingDecoder:
         self._frames_since_decode = 0
 
     def _select_engine(self) -> None:
+        if self.use_mix:
+            from silentspeech.inference.torch_vsr import TorchVsrEngine
+
+            mix = TorchVsrEngine(self.settings, ckpt_path=self.settings.mix_checkpoint)
+            if mix.available:
+                self.mix = mix
+                self.live_engine = "torch_vsr_mix"
+                return
         if self.onnx.available:
             self.live_engine = "onnx_vsr"
             self._maybe_load_adapter()
@@ -152,12 +162,15 @@ class StreamingDecoder:
         stride = max(1, self.settings.stride_frames)
         if self._did_decode and self._frames_since_decode < stride:
             return self.last_text, self.last_confidence, False
-        if self.onnx.available:
-            vid = self.onnx.encode_window(frames)
-            adapter = self._adapter if self._adapter_live else None
+        vsr = self.mix if self.mix is not None and self.mix.available else None
+        if vsr is None and self.onnx.available:
+            vsr = self.onnx
+        if vsr is not None:
+            vid = vsr.encode_window(frames)
+            adapter = self._adapter if self._adapter_live and vsr is self.onnx else None
             use_lm = (lm or getattr(self.settings, "lm", "") or "").strip().lower()
             if use_lm == "grid" and adapter is None:
-                log_probs = self.onnx.log_probs(vid)
+                log_probs = vsr.log_probs(vid)
                 if log_probs is None:
                     text, conf = "", 0.0
                 else:
@@ -167,7 +180,7 @@ class StreamingDecoder:
                     conf = float(np.exp(log_probs.max(axis=-1).mean())) if log_probs.size else 0.0
                     conf = min(1.0, conf)
             else:
-                text, conf = self.onnx.infer(vid, adapter=adapter)
+                text, conf = vsr.infer(vid, adapter=adapter)
             self.last_text = text
             self.last_confidence = conf
             self._did_decode = True

@@ -1,7 +1,6 @@
 # Orchestrate progress
 
 - Status: not_done
-- Paused: user went offline; stop requested 2026-12-31
 - Orchestrator: parent (takeover 2026-12-31)
 - Executor: this session
 - Verifier: executor (not named)
@@ -16,20 +15,19 @@
   - GRID s3 downloaded from official Sheffield GRID: 1000 HQ 720x576 clips + 1000 alignments under gitignored `data/eval/grid_s3/`
   - pretrained ONNX GRID s3 HQ n=1000: WER 0.394 CER 0.276
   - adapted mix GRID s3 HQ n=1000: WER 0.130 CER 0.098
-  - mix beat ONNX on unseen talker s3; live still defaults to onnx_vsr; mix was not wired live
+  - mix beat ONNX on unseen talker s3
+  - CREMA-D held-out this round: ONNX WER 0.123 CER 0.063; mix WER 0.091 CER 0.059
   - GRID s1 ONNX n=1000: WER 0.633
   - GRID s1 mix held-out n=331: WER 0.153 SAME TALKER s1
-  - CREMA-D held-out previously: ONNX 0.123, mix 0.091; this-round CREMA-D mix re-score was aborted before a new WER
-  - pytest this round before pause: 104 passed
-  - README mix 0.153 labeled same-talker s1
-  - live default remains pretrained ONNX
+  - pytest: 106 passed
+  - README mix 0.153 labeled same-talker s1; s3 ONNX/mix rows published
+  - live default remains pretrained ONNX (`onnx_vsr`)
+  - mix wired as optional live engine (`engine=mix` / unchecked checkbox)
   - camera unused; live webcam WER unmeasured
   - git ls-files data/user data/eval models: README/gitkeep only
-  - last pushed SHA before this pause write: 4b9a139badc80e4c7da55d4a55d216d56035bfc9
 - Open items:
-  - CREMA-D held-out mix re-score this round did not finish
-  - README table still lacks the s3 ONNX/mix WER rows
-  - mix not wired as optional live engine
   - GRID is still a 51-word grammar, not unconstrained speech
+  - CREMA-D held-out is still 12 studio sentences
   - Live webcam WER waits until the user is present
-- Next command: `python3 -m silentspeech.eval_cremad --n 0 --split heldout --ckpt models/user/vsr_public_mix_heldout.best.pt`
+  - Optional mix live latency on webcam is unmeasured
+- Next command: `pytest -q`

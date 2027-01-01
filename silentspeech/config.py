@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     tokens_json: Path = Path("models/pretrained/tokens.json")
     user_checkpoint: Path = Path("models/user/checkpoint.pt")
     vsr_adapter: Path = Path("models/user/vsr_adapter.pt")
+    mix_checkpoint: Path = Path("models/user/vsr_public_mix_heldout.best.pt")
     data_dir: Path = Path("data/user")
     calibration_path: Path = Path("data/calibration/profile.json")
 

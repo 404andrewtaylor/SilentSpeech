@@ -29,6 +29,9 @@ def test_health_and_calibration():
     assert data["live_engine"] in {"onnx_vsr", "onnx_vsr_adapter", "lip_ctc", "lip_ctc_untrained"}
     if Path("models/pretrained/lipread_ctc.int8.onnx").is_file():
         assert data["live_engine"].startswith("onnx_vsr")
+    html = (Path(__file__).resolve().parents[1] / "silentspeech" / "static" / "index.html").read_text()
+    assert 'id="toggle-mix-engine"' in html
+    assert 'id="toggle-mix-engine" checked' not in html
     r2 = client.get("/api/calibration")
     assert r2.status_code == 200
     r3 = client.post(

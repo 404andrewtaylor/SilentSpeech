@@ -21,6 +21,7 @@ def _settings(tmp_path: Path, checkpoint: Path | None = None, onnx: Path | None 
         onnx_model=onnx or (tmp_path / "missing.onnx"),
         tokens_json=tmp_path / "missing-tokens.json",
         vsr_adapter=tmp_path / "missing-adapter.pt",
+        mix_checkpoint=kwargs.pop("mix_checkpoint", tmp_path / "missing-mix.pt"),
         **kwargs,
     )
 
@@ -50,6 +51,25 @@ def test_decode_uses_onnx_not_user_checkpoint(tmp_path: Path):
     text, _conf, _final = dec.decode_step()
     assert text == "FROM_ONNX"
     assert dec.live_engine.startswith("onnx_vsr")
+
+
+def test_default_decoder_does_not_select_mix(tmp_path: Path):
+    dec = StreamingDecoder(_settings(tmp_path))
+    assert dec.use_mix is False
+    assert dec.mix is None
+    dec.onnx._available = True
+    dec._select_engine()
+    assert dec.live_engine == "onnx_vsr"
+
+
+def test_optional_mix_falls_back_to_onnx_without_ckpt(tmp_path: Path):
+    settings = _settings(tmp_path, mix_checkpoint=tmp_path / "missing-mix.pt")
+    dec = StreamingDecoder(settings, use_mix=True)
+    assert dec.use_mix is True
+    assert dec.mix is None
+    dec.onnx._available = True
+    dec._select_engine()
+    assert dec.live_engine == "onnx_vsr"
 
 
 def test_decode_falls_back_to_onnx_without_checkpoint(tmp_path: Path):

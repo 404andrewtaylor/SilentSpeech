@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>SilentSpeech</title>
-  <link rel="stylesheet" href="/static/styles.css?v=camera-gate" />
+  <link rel="stylesheet" href="/static/styles.css?v=mix-optional" />
 </head>
 <body>
   <header>
@@ -93,6 +93,11 @@
     </div>
     <div class="transcript" id="live-text"></div>
     <p class="meta">Confidence: <span id="live-conf">0</span></p>
+    <label class="mode-toggle" for="toggle-mix-engine">
+      <input type="checkbox" id="toggle-mix-engine" />
+      Adapted mix checkpoint (optional)
+    </label>
+    <p class="hint">Leave mix off for the default pretrained ONNX. Mix is a public GRID/CREMA-D/RAVDESS fine-tune. GRID is still a 51-word grammar, not ordinary speech.</p>
     <label class="mode-toggle" for="toggle-grid-lm">
       <input type="checkbox" id="toggle-grid-lm" />
       GRID grammar (51-word command sentences only)
@@ -102,6 +107,6 @@
     <button type="button" id="btn-live-stop">Stop</button>
   </section>
 
-  <script src="/static/app.js?v=camera-gate"></script>
+  <script src="/static/app.js?v=mix-optional"></script>
 </body>
 </html>

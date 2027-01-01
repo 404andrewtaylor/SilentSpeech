@@ -47,6 +47,7 @@ class FramePayload(BaseModel):
     image_b64: str
     session_id: str = "default"
     lm: str = ""
+    engine: str = ""
 
 
 class RecordingPayload(BaseModel):
@@ -95,6 +96,7 @@ def create_app() -> FastAPI:
         vision = landmarks.status()
         onnx = settings.onnx_model.is_file()
         adapter_live = bool(settings.vsr_adapter.is_file() and adapter_use_live(settings.vsr_adapter))
+        mix_available = settings.mix_checkpoint.is_file()
         if onnx:
             live_engine = "onnx_vsr_adapter" if adapter_live else "onnx_vsr"
         elif settings.user_checkpoint.is_file():
@@ -108,6 +110,7 @@ def create_app() -> FastAPI:
             "user_checkpoint": settings.user_checkpoint.is_file(),
             "vsr_adapter": settings.vsr_adapter.is_file(),
             "vsr_adapter_live": adapter_live,
+            "mix_checkpoint": mix_available,
             "live_engine": live_engine,
             "face_landmarker": vision["ready"],
             "face_landmarker_error": vision["error"],
@@ -173,6 +176,14 @@ def create_app() -> FastAPI:
             "confidence": dec.last_confidence,
         }
 
+    def _decoder_for(session_id: str, engine_name: str = "") -> StreamingDecoder:
+        want_mix = (engine_name or "").strip().lower() == "mix"
+        dec = sessions.get(session_id)
+        if dec is None or bool(getattr(dec, "use_mix", False)) != want_mix:
+            dec = StreamingDecoder(settings, use_mix=want_mix)
+            sessions[session_id] = dec
+        return dec
+
     @app.post("/api/session/{session_id}/reset")
     def reset_session(session_id: str) -> dict[str, str]:
         if session_id in sessions:
@@ -231,7 +242,7 @@ def create_app() -> FastAPI:
         # Record preview / calibrate only need the crop. Live decode must not 500 the ROI.
         if body.session_id not in ("record-preview", "calibrate") and crop is not None:
             try:
-                dec = sessions.setdefault(body.session_id, StreamingDecoder(settings))
+                dec = _decoder_for(body.session_id, body.engine)
                 dec.push_frame(crop)
                 text, conf, _ = dec.decode_step(lm=body.lm)
             except Exception:
@@ -406,6 +417,7 @@ def create_app() -> FastAPI:
                 msg = await websocket.receive_json()
                 if msg.get("type") == "frame":
                     payload = FramePayload.model_validate(msg)
+                    dec = _decoder_for(session_id, payload.engine)
                     raw = base64.b64decode(payload.image_b64.split(",")[-1])
                     arr = np.frombuffer(raw, dtype=np.uint8)
                     frame = cv2.imdecode(arr, cv2.IMREAD_COLOR)
