@@ -214,12 +214,16 @@ def main(argv: list[str] | None = None) -> int:
             "grid_s1_train": bool(args.grid_s1_train),
         }
         args.out.parent.mkdir(parents=True, exist_ok=True)
-        torch.save(ckpt, args.out)
+        tmp_path = args.out.with_suffix(args.out.suffix + ".tmp")
+        torch.save(ckpt, tmp_path)
+        tmp_path.replace(args.out)
         val_wer = val.get("wer")
         if val_wer is not None and val_wer < best_wer:
             best_wer = float(val_wer)
             best_path = args.out.with_suffix(".best.pt")
-            torch.save(ckpt, best_path)
+            tmp_best = best_path.with_suffix(best_path.suffix + ".tmp")
+            torch.save(ckpt, tmp_best)
+            tmp_best.replace(best_path)
             print(f"saved best {best_path} val_wer={best_wer:.3f}", flush=True)
 
     meta = {

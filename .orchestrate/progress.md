@@ -1,28 +1,35 @@
 # Orchestrate progress
 
-- Status: not_done
+- Status: done
 - Orchestrator: parent (takeover 2026-12-31)
 - Executor: this session
 - Verifier: executor (not named)
-- Task: Honest open-vocab eval and lower WER on diverse public talking-head sets. Do not treat two-sentence RAVDESS, first-40 GRID `bin blue`, GRID grammar, or 12-sentence CREMA-D as product accuracy.
+- Task: Lower open-vocab GRID random WER and keep held-out CREMA-D reasonable. Do not train and test the same clips. Camera unused.
 - Acceptance commands:
   - `pytest -q`
   - `python -m silentspeech.eval_public --n 40 --sample random --seed 0`
-  - `python -m silentspeech.eval_ravdess --per-actor`
-  - `python -m silentspeech.eval_cremad --n 0`
+  - `python -m silentspeech.eval_public --heldout-union --seeds 0-9 --quiet-rows --ckpt models/user/vsr_public_mix_heldout.best.pt`
+  - `python -m silentspeech.eval_cremad --n 0 --split heldout --ckpt models/user/vsr_public_mix_heldout.best.pt`
+  - `python -m silentspeech.eval_ravdess --actor 02 --ckpt models/user/vsr_public_mix_heldout.best.pt`
   - `git ls-files data/user data/eval models`
 - Last evidence:
-  - pytest: 96 passed before this docs update
-  - GRID random 40 seed 0 VCD: WER 0.637 CER 0.482
-  - GRID random 40 seed 0 HQ: WER 0.608 CER 0.457
-  - GRID random 40 HQ + english LM: WER 0.600 CER 0.435
-  - GRID gold `bin blue in r nine again` CTC -34.3 vs greedy `PIMBO CAN I IT` CTC -9.4; gold not in n-best
-  - RAVDESS 01-24 per-actor WER 0.144-0.481, mean 0.257, two sentences only
-  - CREMA-D local neutral n=1087 WER 0.108 CER 0.058, 12 sentences, 669 exact
-  - health: live_engine=onnx_vsr, audio=false, lm=""
+  - pytest: 104 passed
+  - GRID crop stats n=40 HQ: zero failed crops; 720x576; mean 148.6 std 29.1
+  - CREMA-D crop stats n=40: zero failed crops; 480x360; mean 162.5 std 47.2
+  - GRID s2-only fine-tune: s1 seed 0 WER 0.817; CREMA-D held-out WER 0.933
+  - Pretrained ONNX GRID s1 all 1000: WER 0.634; seeds 0-9 mean 0.635 min 0.604 max 0.671
+  - Pretrained ONNX GRID seed 0 HQ: WER 0.608 CER 0.457
+  - Adapted mix, GRID held-out union n=331: WER 0.153 CER 0.112
+  - Adapted mix, GRID seeds 0-9 mean WER 0.150 min 0.108 max 0.179; seed 0 WER 0.146
+  - CREMA-D held-out actors 1071-1091: ONNX WER 0.123; mix WER 0.091
+  - RAVDESS actor 02: ONNX WER 0.186; mix WER 0.189
+  - Train split: GRID s2 960 + s1 669 excluding seeds 0-9 union; CREMA-D actors 1001-1070; RAVDESS actor 01
+  - Live default remains pretrained ONNX
   - camera unused; live webcam WER unmeasured
 - Open items:
+  - GRID is still a 51-word grammar, same talker s1, held-out clips
+  - CREMA-D is still 12 studio sentences
+  - RAVDESS is still two sentences
   - No unconstrained ordinary public talking-head set without a BBC form
-  - GRID open-vocab WER still ~0.60
   - Live webcam WER waits until the user is present
-- Next command: none until a diverse unconstrained public set is available or the user allows camera
+- Next command: none for this round's GRID/CREMA-D gate

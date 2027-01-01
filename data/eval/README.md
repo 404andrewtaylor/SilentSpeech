@@ -5,6 +5,8 @@ The corpus is freely available for research use. Do not commit videos,
 alignments archives, or extracted frames.
 
 Eval: `python -m silentspeech.eval_public --n 40 --sample random --seed 0`
+Held-out union: `python -m silentspeech.eval_public --heldout-union --seeds 0-9 --quiet-rows`
+Train talker s2, if downloaded, lives under `data/eval/grid_train/` and is not the s1 eval set.
 
 Alphabetical first-40 on talker s1 is all `bin blue...` and is not a fair
 open-vocabulary sample. High-quality GRID video (720x576) is preferred when
