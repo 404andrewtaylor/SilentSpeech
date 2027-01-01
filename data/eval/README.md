@@ -8,6 +8,8 @@ Eval: `python -m silentspeech.eval_public --n 0 --seeds 0-9 --quiet-rows`
 Held-out union: `python -m silentspeech.eval_public --heldout-union --seeds 0-9 --quiet-rows`
 Do not quote GRID seed 0 alone. Report seeds 0-9 mean/std/min/max.
 Train talker s2, if downloaded, lives under `data/eval/grid_train/` and is not the s1 eval set.
+Unseen talker s3, if downloaded, lives under `data/eval/grid_s3/` and is not used in train.
+Mix held-out WER 0.153 on GRID is **same-talker s1**. The unseen-talker test is s3.
 
 Alphabetical first-40 on talker s1 is all `bin blue...` and is not a fair
 open-vocabulary sample. High-quality GRID video (720x576) is preferred when

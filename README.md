@@ -26,12 +26,13 @@ make download-model
 # or: python3 -m silentspeech.download_model
 ```
 
-Public eval clips (GRID talker s1, University of Sheffield research release, ~423 MB VCD plus optional 720x576 high-quality video):
+Public eval clips (GRID talker s1, University of Sheffield research release, ~423 MB VCD plus optional 720x576 high-quality video). Unseen-talker GRID s3 lives under `data/eval/grid_s3/`:
 
 ```bash
 make download-eval
 # or: python3 -m silentspeech.download_eval
 python3 -m silentspeech.download_eval --grid-hq --ravdess --ravdess-actors 1,2 --cremad --lm
+python3 -m silentspeech.download_eval --talker s3 --dest data/eval/grid_s3 --grid-hq
 ```
 
 GRID is freely available for research use. LRS2/LRS3/LRW official releases need a BBC license form and are not downloaded here.
@@ -58,6 +59,7 @@ Detached local server: `scripts/run_server.sh`
 ```bash
 python3 -m silentspeech.eval_public --n 40 --sample random --seed 0   # GRID open CTC, seeded random 40
 python3 -m silentspeech.eval_public --heldout-union --seeds 0-9 --quiet-rows  # GRID seeds 0-9 held-out union
+python3 -m silentspeech.eval_public --data data/eval/grid_s3 --n 0 --quiet-rows  # unseen talker s3, all clips
 python3 -m silentspeech.eval_public --n 40 --sample first             # alphabetical first 40; on s1 this is all "bin blue"
 python3 -m silentspeech.eval_public --n 40 --lm english
 python3 -m silentspeech.eval_ravdess --per-actor                      # two fixed sentences, per actor
@@ -84,7 +86,8 @@ This Mac, Auto-AVSR aligned crops, greedy CTC unless noted. None of these number
 
 Train / eval split used for the adapted checkpoint:
 
-- GRID train: talker s2 VCD (960 clips; 40 s2 clips held for val) plus talker s1 HQ clips that are **not** in the union of random-40 seeds 0-9 (669 clips). Eval is that 331-clip held-out union. Same talker s1, held-out clips.
+- GRID train: talker s2 VCD (960 clips; 40 s2 clips held for val) plus talker s1 HQ clips that are **not** in the union of random-40 seeds 0-9 (669 clips). Eval is that 331-clip held-out union. **Same talker s1**, held-out clips. Mix WER 0.153 is same-talker s1, not an unseen-talker score.
+- GRID unseen talker: s3. Not used in train. Score the full talker, ONNX vs mix.
 - CREMA-D train: actors 1001-1070 (836 clips). Held-out eval: actors 1071-1091 (251 clips).
 - RAVDESS train: actor 01. Held-out eval: actor 02.
 - GRID s2-only fine-tune did not transfer to s1 (seed 0 WER 0.817) and wrecked CREMA-D held-out (WER 0.933). Live stays on the pretrained int8 ONNX.
@@ -95,8 +98,8 @@ Aligned-crop stats on 40 GRID HQ random clips and 40 CREMA-D clips: zero failed 
 |---|---|---|---|---|
 | GRID s1 all HQ clips, pretrained ONNX | 1000 | 0.633 | 0.466 | full talker s1, open CTC decode |
 | GRID s1 seeds 0-9, pretrained ONNX | 40 x 10 | mean 0.635 | — | std 0.019; min 0.604 (seed 7); max 0.671 (seed 1); seed 0 = 0.608 |
-| GRID s1 held-out union, adapted mix | 331 | 0.153 | 0.112 | seeds 0-9 union; clips excluded from train |
-| GRID s1 seeds 0-9, adapted mix | 40 x 10 | mean 0.150 | — | std 0.023; min 0.108; max 0.179; seed 0 = 0.146 |
+| GRID s1 held-out union, adapted mix | 331 | 0.153 | 0.112 | **same-talker s1**; seeds 0-9 union; clips excluded from train |
+| GRID s1 seeds 0-9, adapted mix | 40 x 10 | mean 0.150 | — | **same-talker s1**; std 0.023; min 0.108; max 0.179; seed 0 = 0.146 |
 | CREMA-D held-out actors 1071-1091, pretrained ONNX | 251 | 0.123 | 0.063 | closed 12 studio sentences, unseen actors |
 | CREMA-D held-out actors 1071-1091, adapted mix | 251 | 0.091 | 0.059 | same held-out actors; still 12 sentences |
 | RAVDESS actor 01 local, pretrained ONNX | 60 | 0.156 | 0.130 | two fixed sentences |
