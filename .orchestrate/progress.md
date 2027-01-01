@@ -1,35 +1,35 @@
 # Orchestrate progress
 
 - Status: not_done
+- Paused: user went offline; stop requested 2026-12-31
 - Orchestrator: parent (takeover 2026-12-31)
 - Executor: this session
 - Verifier: executor (not named)
-- Task: Honest multi-seed GRID eval, held-out CREMA-D, lower open-vocab WER. Do not treat seed-0 GRID, two-sentence RAVDESS, or 12-sentence CREMA-D as product accuracy. Camera unused.
+- Task: Download GRID unseen talker, score ONNX vs mix on that talker only, keep mix 0.153 labeled same-talker. Camera unused. Do not promote mix to live default.
 - Acceptance commands:
   - `pytest -q`
-  - `python -m silentspeech.eval_public --n 0 --seeds 0-9 --quiet-rows`
-  - `python -m silentspeech.eval_public --heldout-union --seeds 0-9 --quiet-rows --ckpt models/user/vsr_public_mix_heldout.best.pt`
-  - `python -m silentspeech.eval_cremad --n 0 --split heldout`
-  - `python -m silentspeech.eval_cremad --n 0 --split heldout --ckpt models/user/vsr_public_mix_heldout.best.pt`
-  - `python -m silentspeech.eval_ravdess --actor 01`
-  - `python -m silentspeech.eval_ravdess --actor 02`
+  - `python3 -m silentspeech.eval_public --data data/eval/grid_s3 --n 0 --quiet-rows`
+  - `python3 -m silentspeech.eval_public --data data/eval/grid_s3 --n 0 --quiet-rows --ckpt models/user/vsr_public_mix_heldout.best.pt`
+  - `python3 -m silentspeech.eval_cremad --n 0 --split heldout --ckpt models/user/vsr_public_mix_heldout.best.pt`
   - `git ls-files data/user data/eval models`
 - Last evidence:
-  - pytest: 104 passed
-  - pretrained ONNX GRID s1 n=1000 HQ: WER 0.633 CER 0.466
-  - pretrained ONNX GRID seeds 0-9: mean 0.635 std 0.019 min 0.604 max 0.671; seed 0 = 0.608; seed 1 = 0.671; seed 2 = 0.654
-  - adapted mix GRID held-out union n=331: WER 0.153 CER 0.112
-  - adapted mix GRID seeds 0-9: mean 0.150 std 0.023 min 0.108 max 0.179; seed 0 = 0.146
-  - CREMA-D held-out actors 1071-1091: ONNX WER 0.123; mix WER 0.091
-  - RAVDESS local only: actor 01 ONNX 0.156; actor 02 ONNX 0.186; actor 02 mix 0.189
-  - actors 03-24 are not on disk; 01-24 mean is not a current local result
-  - train split: GRID s2 960 + s1 669 excluding seeds 0-9 union; CREMA-D 1001-1070; RAVDESS 01
+  - GRID s3 downloaded from official Sheffield GRID: 1000 HQ 720x576 clips + 1000 alignments under gitignored `data/eval/grid_s3/`
+  - pretrained ONNX GRID s3 HQ n=1000: WER 0.394 CER 0.276
+  - adapted mix GRID s3 HQ n=1000: WER 0.130 CER 0.098
+  - mix beat ONNX on unseen talker s3; live still defaults to onnx_vsr; mix was not wired live
+  - GRID s1 ONNX n=1000: WER 0.633
+  - GRID s1 mix held-out n=331: WER 0.153 SAME TALKER s1
+  - CREMA-D held-out previously: ONNX 0.123, mix 0.091; this-round CREMA-D mix re-score was aborted before a new WER
+  - pytest this round before pause: 104 passed
+  - README mix 0.153 labeled same-talker s1
   - live default remains pretrained ONNX
   - camera unused; live webcam WER unmeasured
   - git ls-files data/user data/eval models: README/gitkeep only
+  - last pushed SHA before this pause write: 4b9a139badc80e4c7da55d4a55d216d56035bfc9
 - Open items:
-  - GRID is still a 51-word grammar on talker s1 held-out clips, not unconstrained speech
-  - CREMA-D held-out is still 12 studio sentences
-  - RAVDESS is still two sentences; 03-24 not local
+  - CREMA-D held-out mix re-score this round did not finish
+  - README table still lacks the s3 ONNX/mix WER rows
+  - mix not wired as optional live engine
+  - GRID is still a 51-word grammar, not unconstrained speech
   - Live webcam WER waits until the user is present
-- Next command: `python -m silentspeech.eval_public --n 0 --seeds 0-9 --quiet-rows`
+- Next command: `python3 -m silentspeech.eval_cremad --n 0 --split heldout --ckpt models/user/vsr_public_mix_heldout.best.pt`
