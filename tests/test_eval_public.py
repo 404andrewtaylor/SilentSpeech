@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from silentspeech.eval_public import list_grid_clips, select_clips, transcript_from_align
+from silentspeech.eval_public import list_grid_clips, parse_seeds, seed_summary, select_clips, transcript_from_align
 
 
 def test_list_grid_clips_prefers_high_quality(tmp_path: Path):
@@ -34,3 +34,18 @@ def test_transcript_from_align_skips_silence(tmp_path: Path):
     path = tmp_path / "x.align"
     path.write_text("0 100 sil\n100 200 bin\n200 300 sp\n300 400 now\n")
     assert transcript_from_align(path) == "bin now"
+
+
+def test_parse_seeds_range_and_list():
+    assert parse_seeds("0-9") == list(range(10))
+    assert parse_seeds("0,2,5") == [0, 2, 5]
+
+
+def test_seed_summary_reports_mean_min_max():
+    pool = [(f"id{i:03d}", f"gold {i}", Path(f"{i}.mpg")) for i in range(20)]
+    scored = {sid: {"pred": gold} for sid, gold, _ in pool}
+    summary = seed_summary(pool, scored, n=5, seeds=[0, 1, 2])
+    assert summary["n_seeds"] == 3
+    assert summary["wer_mean"] == 0.0
+    assert summary["wer_min"] == 0.0
+    assert summary["wer_max"] == 0.0

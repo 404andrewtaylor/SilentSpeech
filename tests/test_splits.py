@@ -5,6 +5,7 @@ from silentspeech.splits import (
     CREMAD_TRAIN_MAX,
     cremad_actor_id,
     grid_s1_eval_ids,
+    grid_s1_heldout_ids,
     split_cremad,
     split_grid_s1_train,
     split_grid_s2,
@@ -47,5 +48,10 @@ def test_grid_s1_train_excludes_random40_eval():
     if not train:
         return
     eval_ids = grid_s1_eval_ids(root, n=40, seed=0)
+    held = grid_s1_heldout_ids(root)
     assert eval_ids
-    assert {row[0] for row in train}.isdisjoint(eval_ids)
+    assert held
+    assert eval_ids <= held
+    assert {row[0] for row in train}.isdisjoint(held)
+    for seed in range(10):
+        assert {row[0] for row in train}.isdisjoint(grid_s1_eval_ids(root, n=40, seed=seed))

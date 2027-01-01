@@ -10,9 +10,12 @@ from silentspeech.eval_cremad import list_cremad_clips
 from silentspeech.eval_public import list_grid_clips, select_clips
 from silentspeech.eval_ravdess import actor_id_from_clip, list_ravdess_speech
 
-# GRID official eval stays talker s1 random-40 seed 0. Train talker is s2 VCD.
+# GRID official eval stays talker s1. Report seeds 0-9, not seed 0 alone.
+# Train must exclude the union of those random-40 sets.
 GRID_EVAL_TALKER = "s1"
 GRID_TRAIN_TALKER = "s2"
+GRID_EVAL_N = 40
+GRID_EVAL_SEEDS = tuple(range(10))
 GRID_S2_VAL_N = 40
 GRID_S2_VAL_SEED = 1
 
@@ -85,17 +88,28 @@ def grid_s1_eval_ids(root: Path | None = None, n: int = 40, seed: int = 0) -> se
     return {row[0] for row in select_clips(pool, n, sample="random", seed=seed)}
 
 
+def grid_s1_heldout_ids(
+    root: Path | None = None,
+    *,
+    n: int = GRID_EVAL_N,
+    seeds: tuple[int, ...] = GRID_EVAL_SEEDS,
+) -> set[str]:
+    held: set[str] = set()
+    for seed in seeds:
+        held |= grid_s1_eval_ids(root, n=n, seed=seed)
+    return held
+
+
 def split_grid_s1_train(
     root: Path | None = None,
     *,
-    n_eval: int = 40,
-    seed: int = 0,
+    n_eval: int = GRID_EVAL_N,
+    seeds: tuple[int, ...] = GRID_EVAL_SEEDS,
 ) -> list[tuple[str, str, Path]]:
-    """s1 clips that are not in the official random-40 seed-0 eval set."""
+    """s1 clips that are not in any official random-40 seed 0-9 eval set."""
     data_root = root or Path("data/eval/grid")
     pool = list_grid_clips(data_root, prefer_hq=True)
+    held = grid_s1_heldout_ids(data_root, n=n_eval, seeds=seeds)
     if not pool:
-        pool = cached_rows("grid_s1_train")
-        return pool
-    held = grid_s1_eval_ids(data_root, n=n_eval, seed=seed)
+        return [row for row in cached_rows("grid_s1_train") if row[0] not in held]
     return [row for row in pool if row[0] not in held]

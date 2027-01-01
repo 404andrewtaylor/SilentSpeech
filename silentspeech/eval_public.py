@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import json
 import random
+import statistics
 import sys
 from pathlib import Path
 
@@ -191,6 +193,76 @@ def decode_crops(
     return engine.infer(vid, adapter=None)
 
 
+def parse_seeds(spec: str) -> list[int]:
+    spec = (spec or "").strip()
+    if not spec:
+        return []
+    if "-" in spec and "," not in spec:
+        start, end = spec.split("-", 1)
+        return list(range(int(start), int(end) + 1))
+    return [int(x) for x in spec.split(",") if x.strip()]
+
+
+def seed_summary(
+    pool: list[tuple[str, str, Path]],
+    scored: dict[str, dict],
+    *,
+    n: int = 40,
+    seeds: list[int] | None = None,
+) -> dict:
+    seeds = list(seeds or range(10))
+    per = []
+    wers: list[float] = []
+    cers: list[float] = []
+    for seed in seeds:
+        clips = select_clips(pool, n, sample="random", seed=seed)
+        golds = []
+        preds = []
+        missing = 0
+        for sid, gold, _path in clips:
+            row = scored.get(sid)
+            if row is None:
+                missing += 1
+                continue
+            golds.append(gold)
+            preds.append(row["pred"])
+        if missing or not golds:
+            per.append({"seed": seed, "ok": False, "missing": missing, "n": len(golds)})
+            continue
+        wer_s = corpus_wer(golds, preds)
+        cer_s = corpus_cer(golds, preds)
+        wers.append(wer_s)
+        cers.append(cer_s)
+        per.append({"seed": seed, "ok": True, "n": len(golds), "wer": wer_s, "cer": cer_s})
+    summary = {
+        "seeds": per,
+        "n_seeds": len(wers),
+        "wer_mean": float(statistics.mean(wers)) if wers else None,
+        "wer_std": float(statistics.pstdev(wers)) if len(wers) > 1 else (0.0 if wers else None),
+        "wer_min": float(min(wers)) if wers else None,
+        "wer_max": float(max(wers)) if wers else None,
+        "cer_mean": float(statistics.mean(cers)) if cers else None,
+    }
+    return summary
+
+
+def format_seed_summary(summary: dict) -> str:
+    lines = ["GRID random-40 seeds 0-9 (not seed 0 alone)"]
+    for item in summary.get("seeds") or []:
+        if item.get("ok"):
+            lines.append(
+                f"  seed {item['seed']} n={item['n']} WER={item['wer']:.3f} CER={item['cer']:.3f}"
+            )
+        else:
+            lines.append(f"  seed {item['seed']} FAIL missing={item.get('missing')}")
+    if summary.get("wer_mean") is not None:
+        lines.append(
+            f"seeds n={summary['n_seeds']} WER mean={summary['wer_mean']:.3f} "
+            f"std={summary['wer_std']:.3f} min={summary['wer_min']:.3f} max={summary['wer_max']:.3f}"
+        )
+    return "\n".join(lines)
+
+
 def eval_grid(
     n: int = 40,
     root: Path | None = None,
@@ -203,13 +275,17 @@ def eval_grid(
     seed: int = 0,
     ckpt: Path | None = None,
     torch_pretrained: bool = False,
+    clip_ids: set[str] | None = None,
 ) -> dict:
     settings = get_settings()
     if beam_size:
         settings.beam_size = beam_size
     data_root = root or Path("data/eval/grid")
     pool = list_grid_clips(data_root, prefer_hq=prefer_hq)
-    clips = select_clips(pool, n, sample=sample, seed=seed)
+    if clip_ids is not None:
+        clips = [row for row in pool if row[0] in clip_ids]
+    else:
+        clips = select_clips(pool, n, sample=sample, seed=seed)
     engine = load_vsr_engine(settings, ckpt=ckpt, torch_pretrained=torch_pretrained)
     if not engine.available:
         return {"ok": False, "error": "vsr_unavailable", "rows": []}
@@ -219,7 +295,7 @@ def eval_grid(
     rows = []
     golds: list[str] = []
     preds: list[str] = []
-    for sid, gold, path in clips:
+    for i, (sid, gold, path) in enumerate(clips, start=1):
         frames = read_video_bgr_25fps(path)
         if aligned:
             crops = crops_aligned(runner, frames)
@@ -239,6 +315,8 @@ def eval_grid(
                 "cer": cer(gold, pred),
             }
         )
+        if i % 50 == 0 or i == len(clips):
+            print(f"scored {i}/{len(clips)}", flush=True)
     return {
         "ok": True,
         "engine": getattr(engine, "engine_name", "onnx_vsr"),
@@ -253,6 +331,7 @@ def eval_grid(
         "wer": corpus_wer(golds, preds),
         "cer": corpus_cer(golds, preds),
         "rows": rows,
+        "pool_rows": pool,
     }
 
 
@@ -295,9 +374,31 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--ckpt", type=Path, default=None, help="PyTorch VisualCtc checkpoint")
     parser.add_argument("--torch-pretrained", action="store_true", help="Use fp32 LRS3 PyTorch weights, not int8 ONNX")
+    parser.add_argument(
+        "--seeds",
+        default="",
+        help="After scoring, report random-40 WER for these seeds, e.g. 0-9. Use with --n 0 or --heldout-union.",
+    )
+    parser.add_argument(
+        "--heldout-union",
+        action="store_true",
+        help="Score only the union of random-40 seeds 0-9 (GRID held-out eval clips).",
+    )
+    parser.add_argument("--save-json", type=Path, default=None, help="Write scored rows to a local JSON file")
+    parser.add_argument("--quiet-rows", action="store_true", help="Print corpus/seed summary without gold/pred rows")
     args = parser.parse_args(argv)
+    clip_ids = None
+    n = args.n
+    if args.heldout_union:
+        from silentspeech.splits import grid_s1_heldout_ids
+
+        seeds = parse_seeds(args.seeds) or list(range(10))
+        clip_ids = grid_s1_heldout_ids(args.data, n=40, seeds=tuple(seeds))
+        n = 0
+    elif args.seeds and args.n <= 0:
+        n = 0
     result = eval_grid(
-        args.n,
+        n,
         args.data,
         aligned=not args.unaligned,
         beam_size=args.beam,
@@ -307,11 +408,29 @@ def main(argv: list[str] | None = None) -> int:
         seed=args.seed,
         ckpt=args.ckpt,
         torch_pretrained=args.torch_pretrained,
+        clip_ids=clip_ids,
     )
     if not result.get("ok"):
         print(result.get("error") or "eval failed", file=sys.stderr)
         return 2
-    print(format_table(result), flush=True)
+    if args.quiet_rows:
+        print(
+            f"engine={result.get('engine')} n={result.get('n')} pool={result.get('pool')} "
+            f"WER={result.get('wer'):.3f} CER={result.get('cer'):.3f}",
+            flush=True,
+        )
+    else:
+        print(format_table(result), flush=True)
+    if args.seeds or args.heldout_union:
+        seeds = parse_seeds(args.seeds) or list(range(10))
+        scored = {row["id"]: row for row in result["rows"]}
+        summary = seed_summary(result["pool_rows"], scored, n=40, seeds=seeds)
+        print(format_seed_summary(summary), flush=True)
+        result["seed_summary"] = summary
+    if args.save_json:
+        args.save_json.parent.mkdir(parents=True, exist_ok=True)
+        payload = {k: v for k, v in result.items() if k != "pool_rows"}
+        args.save_json.write_text(json.dumps(payload, indent=2) + "\n")
     return 0
 
 

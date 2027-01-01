@@ -86,11 +86,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--epochs", type=int, default=4)
     parser.add_argument("--lr", type=float, default=1e-5)
     parser.add_argument("--grid", action="store_true")
-    parser.add_argument("--grid-s1-train", action="store_true", help="GRID s1 clips excluding random-40 seed 0 eval")
+    parser.add_argument(
+        "--grid-s1-train",
+        action="store_true",
+        help="GRID s1 clips excluding the union of random-40 seeds 0-9",
+    )
     parser.add_argument("--cremad", action="store_true")
     parser.add_argument("--ravdess", action="store_true")
     parser.add_argument("--mix", action="store_true", help="GRID s2 + CREMA-D train actors + RAVDESS actor 01")
     parser.add_argument("--cremad-repeat", type=int, default=1, help="Oversample CREMA-D train clips")
+    parser.add_argument("--ravdess-repeat", type=int, default=1, help="Oversample RAVDESS train clips")
     parser.add_argument("--freeze-frontend", action="store_true")
     parser.add_argument("--max-train", type=int, default=0, help="Cap train clips (0 = all)")
     parser.add_argument("--seed", type=int, default=0)
@@ -125,7 +130,9 @@ def main(argv: list[str] | None = None) -> int:
         val_items.extend(_collect("cremad", train[:24]))
     if args.ravdess:
         train, _held = split_ravdess()
-        items.extend(_collect("ravdess", train))
+        rav_items = _collect("ravdess", train)
+        for _ in range(max(1, args.ravdess_repeat)):
+            items.extend(rav_items)
         val_items.extend(_collect("ravdess", train[:12]))
     if not items:
         print("no cached train clips; run python -m silentspeech.cache_crops", file=sys.stderr)
