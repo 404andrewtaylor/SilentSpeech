@@ -25,6 +25,7 @@
   - mix wired as optional live engine (`engine=mix` / unchecked checkbox)
   - camera unused; live webcam WER unmeasured
   - git ls-files data/user data/eval models: README/gitkeep only
+  - pushed SHA: 03c7a0f8f1d2325bf2fc7fac8b8a5caf29a664f5
 - Open items:
   - GRID is still a 51-word grammar, not unconstrained speech
   - CREMA-D held-out is still 12 studio sentences
