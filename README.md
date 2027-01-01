@@ -75,8 +75,8 @@ python3 -m silentspeech.eval_public --heldout-union --seeds 0-9 --ckpt models/us
 Prints gold vs prediction plus corpus WER/CER. These public sets are **not** ordinary unconstrained speech, and none of them is a live-webcam score:
 
 - GRID is a 51-word command grammar (`bin blue at f two now`). Alphabetical first-40 on talker s1 is cherry-picked `bin blue...`. Use `--sample random`.
-- RAVDESS speech video is two sentences only: “kids are talking by the door” and “dogs are sitting by the door”. Report per-actor WER.
-- CREMA-D is 12 fixed studio sentences. A low WER on that closed set is not product accuracy.
+- RAVDESS speech video is two sentences only: “kids are talking by the door” and “dogs are sitting by the door”. Report per-actor WER. Only actors 01-02 are on disk now; do not quote a 01-24 mean unless those actors are downloaded again.
+- CREMA-D is 12 fixed studio sentences. Prefer the actor-held-out split. A low WER on that closed set is not product accuracy.
 - GRID grammar decoding is closed 51-word matching. It is not open-vocabulary accuracy.
 - Live webcam WER has not been measured in this environment. The camera stays gated behind Enable camera / Live Start.
 
@@ -93,16 +93,15 @@ Aligned-crop stats on 40 GRID HQ random clips and 40 CREMA-D clips: zero failed 
 
 | Eval | n | WER | CER | What it actually is |
 |---|---|---|---|---|
-| GRID s1 random 40 seed 0 HQ, pretrained ONNX | 40 | 0.608 | 0.457 | 51-word command grammar, open CTC decode |
-| GRID s1 seeds 0-9 mean, pretrained ONNX | 40 x 10 | 0.635 | — | same talker, ten random-40 draws; min 0.604 max 0.671 |
+| GRID s1 all HQ clips, pretrained ONNX | 1000 | 0.633 | 0.466 | full talker s1, open CTC decode |
+| GRID s1 seeds 0-9, pretrained ONNX | 40 x 10 | mean 0.635 | — | std 0.019; min 0.604 (seed 7); max 0.671 (seed 1); seed 0 = 0.608 |
 | GRID s1 held-out union, adapted mix | 331 | 0.153 | 0.112 | seeds 0-9 union; clips excluded from train |
-| GRID s1 seeds 0-9 mean, adapted mix | 40 x 10 | 0.150 | — | min 0.108 max 0.179; seed 0 = 0.146 |
+| GRID s1 seeds 0-9, adapted mix | 40 x 10 | mean 0.150 | — | std 0.023; min 0.108; max 0.179; seed 0 = 0.146 |
 | CREMA-D held-out actors 1071-1091, pretrained ONNX | 251 | 0.123 | 0.063 | closed 12 studio sentences, unseen actors |
-| CREMA-D held-out actors 1071-1091, adapted mix | 251 | 0.091 | 0.059 | same held-out actors |
-| RAVDESS actor 02, pretrained ONNX | 60 | 0.186 | 0.133 | two fixed sentences, held-out actor |
-| RAVDESS actor 02, adapted mix | 60 | 0.189 | 0.143 | two fixed sentences, held-out actor |
-| RAVDESS actors 01-24, per actor, pretrained | 60 each | 0.144–0.481 | — | two fixed sentences only |
-| CREMA-D local neutral, pretrained, all local clips | 1087 | 0.108 | 0.058 | closed 12 studio sentences |
+| CREMA-D held-out actors 1071-1091, adapted mix | 251 | 0.091 | 0.059 | same held-out actors; still 12 sentences |
+| RAVDESS actor 01 local, pretrained ONNX | 60 | 0.156 | 0.130 | two fixed sentences |
+| RAVDESS actor 02 local, pretrained ONNX | 60 | 0.186 | 0.133 | two fixed sentences, held-out actor |
+| RAVDESS actor 02 local, adapted mix | 60 | 0.189 | 0.143 | two fixed sentences, held-out actor |
 
 Pretrained GRID greedy often emits LRS3-like nonsense (`bin blue in r nine again` → `PIMBO CAN I IT`). Gold GRID text is not in the pretrained CTC n-best list. The adapted checkpoint proposes GRID words on held-out s1 clips. GRID remains a 51-word grammar, CREMA-D remains 12 sentences, and RAVDESS remains two sentences. Live read still defaults to pretrained open-vocabulary greedy CTC. The live page has a GRID grammar checkbox for GRID-style prompts; leave it off for ordinary speech.
 
